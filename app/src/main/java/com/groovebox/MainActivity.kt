@@ -146,6 +146,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val blePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            if (!this::midiManager.isInitialized) return@registerForActivityResult
+            midiManager.refreshBlePermissionState()
+            if (grants.values.all { it }) {
+                midiManager.startBleScan()
+            }
+        }
+
+    private fun requestBlePermissions() {
+        if (!this::midiManager.isInitialized) return
+        val permissions = midiManager.requiredBlePermissions()
+        if (permissions.isNotEmpty()) {
+            blePermissionLauncher.launch(permissions)
+        }
+    }
+
     private fun createInitialState(): GrooveboxState {
         val tracks = List(8) { i ->
             when(i) {
@@ -361,7 +378,15 @@ class MainActivity : ComponentActivity() {
                 GrooveboxTheme {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (isNativeInitialized) {
-                            MainScreen(performanceManager, empledManager, nativeLib, viewModel, midiManager, onRecordingSourceChange = ::handleRecordingSourceChange) { viewModel.onStateChange(it) }
+                            MainScreen(
+                                performanceManager,
+                                empledManager,
+                                nativeLib,
+                                viewModel,
+                                midiManager,
+                                onRequestBlePermissions = ::requestBlePermissions,
+                                onRecordingSourceChange = ::handleRecordingSourceChange
+                            ) { viewModel.onStateChange(it) }
                             
                             // RETRY HANDSHAKE after UI load
                             LaunchedEffect(Unit) {
@@ -388,6 +413,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Ensure audio engine is explicitly resumed/started if it was closed or suspended
         nativeLib.start()
+        // A permission granted from system settings while we were paused should
+        // become visible without reopening the pairing dialog.
+        if (this::midiManager.isInitialized) midiManager.refreshBlePermissionState()
     }
 
     override fun onPause() {
@@ -624,6 +652,7 @@ fun MainScreen(
     nativeLib: NativeLib,
     viewModel: GrooveboxViewModel,
     midiManager: MidiManager,
+    onRequestBlePermissions: (() -> Unit)? = null,
     onRecordingSourceChange: (Int) -> Unit = {},
     onStateChange: (GrooveboxState) -> Unit
 ) {
@@ -1013,7 +1042,7 @@ fun MainScreen(
                 2 -> SequencerView(viewModel, nativeLib, empledManager)
                 3 -> GlobalEffectsView(state, onStateChange, nativeLib)
                 4 -> RoutingScreen(state, onStateChange, nativeLib)
-                5 -> SettingsScreen(state, onStateChange, nativeLib, midiManager)
+                5 -> SettingsScreen(state, onStateChange, nativeLib, midiManager, onRequestBlePermissions)
             }
             
             if (state.showCpuMonitor) {

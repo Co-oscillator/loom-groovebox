@@ -3,6 +3,14 @@ package com.groovebox.midi
 import com.groovebox.NativeLib
 import com.groovebox.utils.isPerVoiceModDest
 
+/**
+ * Low-velocity notes in the on-screen pad range are treated as ghost input.
+ * Channel is deliberately not part of this check: many pad controllers
+ * default to channel 10, and those notes must still play.
+ */
+internal fun isLowVelocityUiGhostNote(note: Int, velocity: Int): Boolean =
+    note in 24..83 && velocity in 1..16
+
 sealed class MidiCommand {
     data class BankChange(val bank: Int) : MidiCommand()
     data class TrackVolume(val trackIdx: Int, val volume: Float) : MidiCommand()
@@ -160,10 +168,10 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                 }
 
                 if (shouldTrigger && (msgType == 0x90 || (msgType == 0x99))) {
-                    val isLowVelocity = data2 in 1..16
-                    val isUiRange = data1 in 24..83
-                    val isChannel10 = (status and 0x0F) == 9
-                    if (isUiRange && (isLowVelocity || isChannel10)) shouldTrigger = false
+                    // Never reject a note by channel: pad controllers commonly
+                    // default to channel 10. Only low-velocity ghost notes in
+                    // the on-screen pad range are ignored.
+                    if (isLowVelocityUiGhostNote(data1, data2)) shouldTrigger = false
                 }
 
                 if (shouldTrigger) {

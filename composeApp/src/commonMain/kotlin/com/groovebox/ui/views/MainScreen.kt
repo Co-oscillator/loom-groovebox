@@ -36,7 +36,8 @@ fun MainScreen(
     viewModel: GrooveboxViewModel,
     nativeLib: NativeLib,
     empledManager: EmpledManager? = null,
-    midiManager: MidiManager? = null
+    midiManager: MidiManager? = null,
+    onRequestBlePermissions: (() -> Unit)? = null
 ) {
     val state = viewModel.state
     
@@ -141,7 +142,8 @@ fun MainScreen(
                                 state = state,
                                 onStateChange = viewModel::onStateChange,
                                 nativeLib = nativeLib,
-                                midiManager = midiManager
+                                midiManager = midiManager,
+                                onRequestBlePermissions = onRequestBlePermissions
                             )
                         }
 

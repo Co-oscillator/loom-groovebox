@@ -51,7 +51,13 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib, midiManager: MidiManager? = null) {
+fun SettingsScreen(
+    state: GrooveboxState,
+    onStateChange: (GrooveboxState) -> Unit,
+    nativeLib: NativeLib,
+    midiManager: MidiManager? = null,
+    onRequestBlePermissions: (() -> Unit)? = null
+) {
     // val context = LocalContext.current // Removed
     var mappingStripIndex by remember { mutableStateOf(-1) }
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
@@ -675,6 +681,8 @@ fun SettingsScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Uni
             var showSavePreset by remember { mutableStateOf(false) }
             var presetName by remember { mutableStateOf("") }
             var showPresetMenu by remember { mutableStateOf(false) }
+
+            BleMidiSection(midiManager, onRequestBlePermissions)
 
             Text("MIDI Devices", style = MaterialTheme.typography.titleMedium, color = Color.Gray)
             Spacer(modifier = Modifier.height(8.dp))

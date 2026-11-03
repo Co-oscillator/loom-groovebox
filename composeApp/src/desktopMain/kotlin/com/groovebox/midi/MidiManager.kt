@@ -29,6 +29,20 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
     actual val devices: State<List<MidiDeviceInfo>> = _devices
     actual val deviceActivity: State<Map<String, Long>> = _deviceActivity
 
+    // BLE MIDI pairing is implemented on Android only. Desktop MIDI backends
+    // (CoreMIDI/ALSA/WinMM) already surface BLE MIDI devices as normal ports.
+    actual val bleSupported: Boolean = false
+    private val _bleScanning = mutableStateOf(false)
+    private val _bleScanResults = mutableStateOf<List<BleMidiDevice>>(emptyList())
+    private val _bleConnecting = mutableStateOf<String?>(null)
+    private val _blePermissionMissing = mutableStateOf(false)
+    private val _bleError = mutableStateOf<String?>(null)
+    actual val bleScanning: State<Boolean> = _bleScanning
+    actual val bleScanResults: State<List<BleMidiDevice>> = _bleScanResults
+    actual val bleConnecting: State<String?> = _bleConnecting
+    actual val blePermissionMissing: State<Boolean> = _blePermissionMissing
+    actual val bleError: State<String?> = _bleError
+
     private val registry = mutableMapOf<String, Entry>()
     private var isClosed = false
 
@@ -260,6 +274,16 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
         // Never scan inline: the refresh button runs on the UI thread and
         // opening ports can block. The scan thread picks this up immediately.
         scanRequested = true
+    }
+
+    actual fun startBleScan() = Unit
+    actual fun stopBleScan() = Unit
+    actual fun connectBleDevice(address: String) = Unit
+    actual fun disconnectBleDevice(address: String) = Unit
+    actual fun refreshBlePermissionState() = Unit
+    actual fun requiredBlePermissions(): Array<String> = emptyArray()
+    actual fun clearBleError() {
+        _bleError.value = null
     }
 
     @Synchronized

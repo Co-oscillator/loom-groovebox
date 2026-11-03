@@ -2,6 +2,7 @@ package com.groovebox.midi
 
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import java.util.IdentityHashMap
 import javax.sound.midi.MidiDevice
 import javax.sound.midi.MidiMessage
 import javax.sound.midi.MidiSystem
@@ -90,6 +91,60 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
         return if (parts.isEmpty()) "desktop-midi-${info.hashCode()}" else parts.joinToString("|")
     }
 
+    private data class DeviceMeta(
+        val info: javax.sound.midi.MidiDevice.Info,
+        val id: String,
+        val displayName: String,
+        val canInput: Boolean,
+        val canOutput: Boolean
+    )
+
+    /**
+     * Java Sound exposes one IAC bus as two separate devices with the same
+     * name: one input-only and one output-only. A name-only id collapses them,
+     * so the second one is never registered. Give duplicate names a direction
+     * suffix, preferring the output endpoint for the bare id so existing output
+     * routing keeps its id.
+     */
+    private fun assignDeviceMetas(
+        infos: List<javax.sound.midi.MidiDevice.Info>
+    ): List<DeviceMeta> {
+        val caps = IdentityHashMap<javax.sound.midi.MidiDevice.Info, Pair<Boolean, Boolean>>()
+
+        fun capsOf(info: javax.sound.midi.MidiDevice.Info): Pair<Boolean, Boolean> =
+            caps.getOrPut(info) {
+                try {
+                    val device = MidiSystem.getMidiDevice(info)
+                    (device.maxTransmitters != 0) to (device.maxReceivers != 0)
+                } catch (e: Exception) {
+                    false to false
+                }
+            }
+
+        val ports = infos.map { info ->
+            val (canInput, canOutput) = capsOf(info)
+            DesktopMidiPort(stableId(info), info.name, canInput, canOutput)
+        }
+        val ids = assignDesktopMidiIds(ports)
+
+        return infos.mapIndexed { i, info ->
+            val port = ports[i]
+            val duplicate = ports.count { it.baseId == port.baseId } > 1
+            val tag = when {
+                port.canInput && port.canOutput -> "IN/OUT"
+                port.canInput -> "IN"
+                else -> "OUT"
+            }
+            DeviceMeta(
+                info = info,
+                id = ids[i],
+                displayName = if (duplicate) "${port.name} ($tag)" else port.name,
+                canInput = port.canInput,
+                canOutput = port.canOutput
+            )
+        }
+    }
+
     /**
      * Java Sound lists software endpoints next to real hardware. Opening the
      * Gervill soft-synth grabs an audio line (which can hang for seconds on
@@ -110,7 +165,8 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
     private fun scanDevices() {
         try {
             val infos = MidiSystem.getMidiDeviceInfo().filterNot { isSoftwareDevice(it) }
-            val presentIds = infos.map { stableId(it) }.toSet()
+            val metas = assignDeviceMetas(infos)
+            val presentIds = metas.map { it.id }.toSet()
 
             registry.keys.toList().filter { it !in presentIds }.forEach { id ->
                 val name = registry[id]?.info?.name ?: id
@@ -118,19 +174,16 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
                 logToUi("Disconnected: $name")
             }
 
-            infos.forEach { info ->
-                val id = stableId(info)
+            metas.forEach { meta ->
+                val id = meta.id
                 if (registry.containsKey(id)) return@forEach
+                if (!meta.canInput && !meta.canOutput) return@forEach
 
                 try {
-                    val device = MidiSystem.getMidiDevice(info)
-                    val canInput = device.maxTransmitters != 0
-                    val canOutput = device.maxReceivers != 0
-                    if (!canInput && !canOutput) return@forEach
-
+                    val device = MidiSystem.getMidiDevice(meta.info)
                     device.open()
-                    val transmitter = if (canInput) device.transmitter else null
-                    val receiver = if (canOutput) {
+                    val transmitter = if (meta.canInput) device.transmitter else null
+                    val receiver = if (meta.canOutput) {
                         try { device.receiver } catch (e: MidiUnavailableException) { null }
                     } else null
 
@@ -145,19 +198,22 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
                     registry[id] = Entry(
                         info = MidiDeviceInfo(
                             id = id,
-                            name = info.name,
-                            vendor = info.vendor,
-                            isInput = canInput,
-                            isOutput = canOutput
+                            name = meta.displayName,
+                            vendor = meta.info.vendor,
+                            isInput = meta.canInput,
+                            isOutput = meta.canOutput
                         ),
                         device = device,
                         transmitter = transmitter,
                         receiver = receiver
                     )
-                    _deviceName.value = info.name
-                    logToUi("Connected: ${info.name} (${if (canInput) "IN" else ""}${if (canOutput) "OUT" else ""})")
+                    _deviceName.value = meta.displayName
+                    logToUi(
+                        "Connected: ${meta.displayName} " +
+                            "(${if (meta.canInput) "IN" else ""}${if (meta.canOutput) "OUT" else ""})"
+                    )
                 } catch (e: Exception) {
-                    logToUi("Skip ${info.name}: ${e.message}")
+                    logToUi("Skip ${meta.displayName}: ${e.message}")
                 }
             }
             publishDevices()

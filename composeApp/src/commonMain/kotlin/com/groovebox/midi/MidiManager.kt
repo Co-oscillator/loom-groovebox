@@ -56,6 +56,9 @@ expect class MidiManager {
     /** Re-enumerate devices (hotplug is also handled automatically). */
     fun refreshDevices()
 
+    /** True when at least one device has a usable MIDI output. Thread-safe. */
+    fun hasOutputDevices(): Boolean
+
     /** Start scanning for BLE MIDI peripherals. */
     fun startBleScan()
 

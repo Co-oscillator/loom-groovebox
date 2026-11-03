@@ -404,6 +404,9 @@ actual class MidiManager(
     }
 
     @Synchronized
+    actual fun hasOutputDevices(): Boolean = registry.values.any { it.outgoing.isNotEmpty() }
+
+    @Synchronized
     actual fun refreshDevices() {
         val present = midiManager.devices.map { stableId(it) }.toSet()
         registry.keys.toList().filter { it !in present }.forEach { stale ->

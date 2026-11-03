@@ -326,6 +326,9 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
         }
     }
 
+    @Synchronized
+    actual fun hasOutputDevices(): Boolean = registry.values.any { it.receiver != null }
+
     actual fun refreshDevices() {
         // Never scan inline: the refresh button runs on the UI thread and
         // opening ports can block. The scan thread picks this up immediately.

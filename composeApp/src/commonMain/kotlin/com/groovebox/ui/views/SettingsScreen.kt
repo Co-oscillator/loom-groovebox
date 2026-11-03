@@ -682,6 +682,8 @@ fun SettingsScreen(
             var presetName by remember { mutableStateOf("") }
             var showPresetMenu by remember { mutableStateOf(false) }
 
+            MidiXyPadSection(midiManager)
+
             BleMidiSection(midiManager, onRequestBlePermissions)
 
             Text("MIDI Devices", style = MaterialTheme.typography.titleMedium, color = Color.Gray)

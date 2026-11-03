@@ -456,7 +456,7 @@ class GrooveboxViewModel(
      */
     fun syncMidiClock() {
         val settings = MidiConfigStore.current()
-        val hasOutput = midiManagerRef?.devices?.value?.any { it.isOutput } == true
+        val hasOutput = midiManagerRef?.hasOutputDevices() == true
         midiClockOut.sync(
             isRunning = state.isPlaying,
             tempo = state.tempo,
@@ -475,7 +475,7 @@ class GrooveboxViewModel(
             while (true) {
                 // With no MIDI output device attached there is nothing to send,
                 // so don't burn a JNI call 200 times a second on it.
-                val hasOutput = midiManagerRef?.devices?.value?.any { it.isOutput } == true
+                val hasOutput = midiManagerRef?.hasOutputDevices() == true
                 if (hasOutput) {
                     try {
                         pumpMidiOut()

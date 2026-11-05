@@ -33,9 +33,40 @@ import com.groovebox.GrooveboxState
 import com.groovebox.NativeLib
 import com.groovebox.ui.components.Knob
 import com.groovebox.ui.components.VerticalSlider
+import com.groovebox.controlsurface.ControlSurfaceGroup
+import com.groovebox.controlsurface.ControlSurfaceScreen
+import com.groovebox.controlsurface.ControlSurfaceScreenBuilder
+import com.groovebox.controlsurface.LocalControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceScreen
+import kotlinx.coroutines.flow.collect
 
 @Composable
-fun GlobalEffectsView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib) {
+fun GlobalEffectsView(
+    state: GrooveboxState,
+    onStateChange: (GrooveboxState) -> Unit,
+    nativeLib: NativeLib
+) {
+    val controller = LocalControlSurfaceController.current
+    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.FX) }
+    LaunchedEffect(controller, builder) {
+        controller?.noteTab(3)
+        if (controller != null) {
+            snapshotFlow { builder.snapshot() }.collect {
+                controller.publish(ControlSurfaceScreen.FX, it)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalControlSurfaceScreen provides builder) {
+        GlobalEffectsViewContent(state, onStateChange, nativeLib)
+    }
+}
+
+@Composable
+private fun GlobalEffectsViewContent(
+    state: GrooveboxState,
+    onStateChange: (GrooveboxState) -> Unit,
+    nativeLib: NativeLib
+) {
     val latestState by rememberUpdatedState(state)
     if (state.isSelectingSidechain) {
         SidechainSelectorDialog(
@@ -513,6 +544,7 @@ fun Pedal(
         colors = CardDefaults.cardColors(containerColor = borderColor.copy(alpha = if (fxEnabled) 0.05f else 0.02f)),
         shape = RoundedCornerShape(12.dp)
     ) {
+        ControlSurfaceGroup(name) {
         Column(
             modifier = Modifier.padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -622,6 +654,7 @@ fun Pedal(
             Spacer(modifier = Modifier.height(8.dp))
             content()
         }
+        }
     }
 }
 
@@ -653,6 +686,7 @@ fun GlobalKnob(
         knobSize = knobSize,
         overrideValue = globalValue,
         overrideColor = Color.Magenta,
+        controlSurfaceScope = com.groovebox.controlsurface.ControlSurfaceScope.GLOBAL,
         onValueChangeOverride = onValueChangeOverride ?: { newVal ->
             // Update Audio Engine (Track -1 convention for Global)
             nativeLib.setParameter(-1, parameterId, newVal)

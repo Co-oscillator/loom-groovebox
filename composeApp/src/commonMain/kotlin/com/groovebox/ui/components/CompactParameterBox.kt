@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.groovebox.controlsurface.ControlSurfaceGroup
 
 @Composable
 fun CompactParameterBox(
@@ -48,7 +49,7 @@ fun CompactParameterBox(
                 verticalArrangement = Arrangement.spacedBy(4.dp), // Tight spacing between rows
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                content()
+                ControlSurfaceGroup(title) { content() }
             }
         }
     }

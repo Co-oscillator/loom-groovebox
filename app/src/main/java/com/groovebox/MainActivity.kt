@@ -80,6 +80,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.groovebox.midi.EmpledManager
 import com.groovebox.midi.MidiManager
 import com.groovebox.midi.MidiRouter
+import com.groovebox.controlsurface.LocalControlSurfaceController
 import com.groovebox.midi.MidiCommand
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -662,7 +663,8 @@ fun MainScreen(
     
     CompositionLocalProvider(
         LocalFocusedValue provides localFocusedValue,
-        LocalFocusedSetter provides { localFocusedValue = it }
+        LocalFocusedSetter provides { localFocusedValue = it },
+        LocalControlSurfaceController provides viewModel.controlSurface
     ) {
         // Wrap children in provider
     
@@ -1009,6 +1011,9 @@ fun MainScreen(
 
     // State for SideSheet is no longer needed
     var arpSheetOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel.controlSurface.arpPopupRequest) {
+        if (viewModel.controlSurface.arpPopupRequest > 0) arpSheetOpen = true
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -1037,7 +1042,7 @@ fun MainScreen(
                 )
         ) {
             when (state.selectedTab) {
-                0 -> PlayingScreen(state, onStateChange, nativeLib, empledManager, midiManager)
+                0 -> PlayingScreen(state, onStateChange, nativeLib, empledManager, midiManager, viewModel.controlSurface)
                 1 -> ParametersScreen(viewModel, state.selectedTrackIndex, nativeLib, onRecordingSourceChange = onRecordingSourceChange)
                 2 -> SequencerView(viewModel, nativeLib, empledManager)
                 3 -> GlobalEffectsView(state, onStateChange, nativeLib)

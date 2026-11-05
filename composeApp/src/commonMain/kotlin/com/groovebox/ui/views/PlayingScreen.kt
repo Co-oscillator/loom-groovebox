@@ -2399,7 +2399,14 @@ fun ArpCopyTargetDialog(
 
 @OptIn(androidx.compose.animation.ExperimentalAnimationApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun PlayingScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib, empledManager: EmpledManager? = null, midiManager: MidiManager? = null) {
+fun PlayingScreen(
+    state: GrooveboxState,
+    onStateChange: (GrooveboxState) -> Unit,
+    nativeLib: NativeLib,
+    empledManager: EmpledManager? = null,
+    midiManager: MidiManager? = null,
+    controlSurface: com.groovebox.controlsurface.ControlSurfaceController? = null
+) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
     val track = state.tracks[state.selectedTrackIndex]
@@ -2415,6 +2422,7 @@ fun PlayingScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit
         ScaleLogic.generateScaleNotes(state.rootNote, state.scaleType, state.gridMode.padCount())
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Row(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
             TouchStripsPanel(state, onStateChange, nativeLib, engineColor)
@@ -2798,6 +2806,14 @@ fun PlayingScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit
         }
     }
 
+    if (controlSurface != null) {
+        ControlSurfaceDrawer(
+            controller = controlSurface,
+            state = state,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+
     ArpSettingsSheet(
         isOpen = showArpMenu,
         onDismiss = { showArpMenu = false },
@@ -2812,6 +2828,7 @@ fun PlayingScreen(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit
             onStateChange = onStateChange,
             onClose = { showDrumWizard = false }
         )
+    }
     }
 }
 

@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loom · FM-1 Control Surface — draft v2</title>
+<style>
+  :root{
+    --bg:#070708; --panel:#0f1012; --card:#17181b; --line:#2a2c30;
+    --text:#f4f4f6; --muted:#8b8d93; --teal:#00e5ff; --green:#5fe08a;
+    --purple:#b388ff; --red:#ff453a; --amber:#ffb74d; --yellow:#ffe082;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#000;color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  body{padding:16px}
+  .wrap{margin:0 auto;position:relative}
+  .stage{width:1600px;height:900px;transform-origin:top left;background:
+      radial-gradient(900px 500px at 35% -10%,#16252a 0%,transparent 60%),
+      radial-gradient(600px 400px at 100% 100%,#1b1324 0%,transparent 60%),
+      var(--bg);
+    border:1px solid #1d1f23;border-radius:22px;overflow:hidden;box-shadow:0 30px 90px #000;
+    padding:14px;display:flex;flex-direction:column;gap:12px}
+  .ribbon{height:44px;display:flex;align-items:center;gap:14px;padding:0 4px}
+  .brand{font-weight:800;letter-spacing:.5px;font-size:14px}
+  .brand span{font-weight:400;color:var(--muted)}
+  .ribbon .tag{font-size:9px;letter-spacing:1.2px;font-weight:800;color:#001014;background:var(--teal);
+               border-radius:99px;padding:3px 8px}
+  .ribbon .note{font-size:10px;color:var(--muted);letter-spacing:.3px}
+  .ribbon .right{margin-left:auto;font-size:10px;color:var(--muted)}
+  .ribbon .right b{color:var(--text)}
+  .row{flex:1;display:flex;gap:14px;min-height:0}
+  .screen{border:1px solid #1d1f23;border-radius:16px;background:#090a0c;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+  .screen.play{flex:1.48}
+  .screen.param{flex:1}
+  .screen-head{height:42px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid #1d1f23;background:#0b0c0e}
+  .tab{font-size:9px;font-weight:800;letter-spacing:1px;color:#c9ccd2;background:#17181b;border:1px solid #2a2c30;
+       border-radius:6px;padding:4px 8px}
+  .tab.active{color:#001014;background:var(--teal);border-color:var(--teal)}
+  .screen-head .meta{font-size:9px;color:var(--muted);letter-spacing:.5px}
+  .screen-head .spacer{flex:1}
+  .mini{font-size:8px;color:var(--muted);letter-spacing:.6px}
+  .play-body{flex:1;display:grid;grid-template-columns:150px 1fr 74px;gap:8px;padding:8px;min-height:0}
+  .mixer{border-right:1px solid #1d1f23;padding-right:7px;overflow:hidden}
+  .mixer h4{margin:0 0 6px;font-size:7px;letter-spacing:1px;color:var(--muted)}
+  .trk{display:flex;align-items:center;gap:5px;margin-bottom:5px;padding:4px 5px;background:#111214;border:1px solid #1d1f23;border-radius:6px}
+  .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 8px currentColor}
+  .trk .nm{font-size:7px;font-weight:700;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trk .bar{height:2px;border-radius:9px;background:#25272b;margin-top:3px}
+  .trk .bar i{display:block;height:100%;border-radius:9px}
+  .pads{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:5px;min-height:0}
+  .pad{border:1px solid #1f6f78;border-radius:7px;background:#080b0c;display:flex;align-items:center;justify-content:center;
+       color:#d7f7fb;font-size:11px;box-shadow:inset 0 0 18px #00343a55}
+  .pad.dim{color:#4f545a;border-color:#262a2e;box-shadow:none}
+  .right-mini{display:flex;flex-direction:column;gap:5px}
+  .rbtn{height:32px;border-radius:6px;border:1px solid #2b2d32;background:#151619;display:flex;align-items:center;justify-content:center;
+        font-size:8px;font-weight:800;letter-spacing:.8px;color:#d9dce1}
+  .rbtn.teal{border-color:#0f6670;background:#0a2428;color:var(--teal)}
+  .rbtn.red{border-color:#7a241f;background:#260d0b;color:var(--red)}
+  .drawer{margin:0 8px 8px;border:1px solid #1d515a;border-radius:13px 13px 10px 10px;
+          background:linear-gradient(180deg,#0d171a,#090c0e);box-shadow:0 -10px 30px #000a,0 0 26px #00e5ff12;
+          padding:7px 10px;display:flex;flex-direction:column;gap:6px}
+  .grab{height:3px;width:44px;border-radius:9px;background:#3a3e44;margin:0 auto 1px}
+  .drawer-head{display:flex;align-items:center;gap:8px}
+  .surface-name{font-size:9px;font-weight:800;letter-spacing:1.2px;color:var(--teal)}
+  .bank-pill{font-size:8px;font-weight:700;letter-spacing:.4px;color:#d8f9fc;background:#0a2529;border:1px solid #1d5b64;border-radius:6px;padding:2px 6px}
+  .status{font-size:7px;font-weight:800;letter-spacing:.5px;border-radius:99px;padding:2px 6px;border:1px solid #2a2d32;color:#a9adb4;background:#141518}
+  .status.on{color:#0b1a10;background:var(--green);border-color:var(--green)}
+  .status.warn{color:#1d1409;background:var(--amber);border-color:var(--amber)}
+  .drawer-head .spacer{flex:1}
+  .scl{font-size:8px;font-weight:800;letter-spacing:.6px;color:#150a1e;background:var(--purple);border-radius:5px;padding:2px 7px}
+  .knobs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .kcard{border:1px solid #263034;border-radius:7px;background:#0a1012;padding:4px 6px;display:flex;align-items:center;gap:6px;min-width:0}
+  .kmini{width:20px;height:20px;border-radius:50%;flex:0 0 auto;background:
+      radial-gradient(circle at 35% 30%,#e9feff 0 1px,#00e5ff 2px 4px,#08707a 5px 7px,#0b1416 8px 100%);
+      border:1px solid #1c7a86;box-shadow:0 0 9px #00e5ff44}
+  .kcard .kl{font-size:7px;font-weight:800;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .kcard .kv{font-size:7px;color:var(--teal);margin-top:1px}
+  .shiftrow{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .shift{border:1px dashed #4a3b63;border-radius:6px;padding:3px 6px;font-size:7px;color:#cbb8f5;background:#130e1b;
+         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .shift b{color:var(--purple)}
+  .actions{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+  .act{border:1px solid #2b2e33;border-radius:6px;background:#111316;padding:3px 4px;min-width:0}
+  .act b{display:block;font-size:7px;letter-spacing:.3px;color:#dfe2e6}
+  .act small{display:block;font-size:6px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .act.hot{border-color:#5b3a1a;background:#1d1409}
+  .act.hot b{color:var(--amber)}
+  .drawer-foot{display:flex;align-items:center;gap:10px;border-top:1px solid #1a2023;padding-top:4px;font-size:6.5px;letter-spacing:.4px;color:#6f747c}
+  .drawer-foot b{color:var(--teal)}
+  .learn{margin-left:auto;color:#150a1e;background:var(--purple);border-radius:5px;padding:2px 6px;font-weight:800;font-size:6.5px;letter-spacing:.4px}
+
+  /* param screen */
+  .param-body{flex:1;display:flex;flex-direction:column;padding:10px 12px;gap:10px;min-height:0}
+  .param-nav{display:flex;align-items:center;gap:8px}
+  .arrow{width:20px;height:20px;border-radius:5px;border:1px solid #2b2e33;background:#151619;color:#cfd2d8;
+         display:flex;align-items:center;justify-content:center;font-size:10px}
+  .bank-name{font-size:9px;font-weight:800;letter-spacing:.9px;color:var(--teal)}
+  .param-nav .count{font-size:8px;color:var(--muted);letter-spacing:.4px}
+  .param-scroll{flex:1;min-height:0;overflow:auto;padding-right:2px}
+  .group{border:1px solid #24272b;border-radius:12px;background:#0c0e10;padding:8px;display:flex;flex-direction:column;gap:7px;margin-bottom:9px}
+  .group.active{border-color:#1d7a86;box-shadow:0 0 24px #00e5ff1f,inset 0 0 24px #00343a33}
+  .group.dim{opacity:.5}
+  .group-head{display:flex;align-items:center;gap:8px;font-size:7px;letter-spacing:.5px;color:#cfd2d8}
+  .group-head b{font-size:8px;letter-spacing:.8px;color:#fff}
+  .group-head span{color:var(--muted);font-size:6.5px}
+  .group-head .count{margin-left:auto;color:var(--teal);font-size:6.5px;letter-spacing:.4px}
+  .mini-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+  .mini-pill{border:1px solid #2a2d32;border-radius:4px;padding:3px 4px;font-size:6px;color:#9da1a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+  .param-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;align-content:start}
+  .pknob{border:1px solid #24272b;border-radius:10px;background:#101214;padding:7px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;position:relative;min-width:0}
+  .pknob .dial{width:34px;height:34px;border-radius:50%;background:
+      radial-gradient(circle at 35% 30%,#e9feff 0 2px,#00e5ff 3px 5px,#08707a 6px 10px,#0b1416 11px 100%);
+      border:1px solid #1c7a86;box-shadow:0 0 10px #00e5ff33}
+  .pknob .pl{font-size:7px;font-weight:800;letter-spacing:.4px;color:#dfe2e6;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .pknob .pv{font-size:7px;color:var(--teal)}
+  .pknob.bound{border-color:#0f6670;box-shadow:0 0 20px #00e5ff22,inset 0 0 22px #00343a44}
+  .pknob.shift{border-color:#5b3f86;box-shadow:0 0 18px #b388ff1f,inset 0 0 18px #1c1030}
+  .pknob.shift .dial{background:
+      radial-gradient(circle at 35% 30%,#f5edff 0 2px,#b388ff 3px 5px,#5c3f8f 6px 10px,#0b1416 11px 100%);
+      border-color:#6d4fa0;box-shadow:0 0 10px #b388ff44}
+  .pknob.shift .pv{color:var(--purple)}
+  .pknob.unbound{opacity:.45}
+  .kbadge{position:absolute;top:-5px;right:-3px;font-size:6.5px;font-weight:900;color:#001014;background:var(--teal);border-radius:4px;padding:1px 4px;box-shadow:0 0 10px #00e5ff66}
+  .pknob.shift .kbadge{background:var(--purple);color:#150a1e;box-shadow:0 0 10px #b388ff66}
+  .pknob.learn{border-color:var(--yellow);box-shadow:0 0 22px #ffe08244}
+  .pknob.learn::after{content:"TAP TO BIND";position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:5.5px;letter-spacing:.4px;color:var(--yellow)}
+  .param-foot{border-top:1px solid #1a2023;padding-top:8px;display:flex;flex-direction:column;gap:6px}
+  .learn-note{font-size:8px;line-height:1.5;color:#b8bcc4;background:#151219;border:1px solid #3a2b50;border-radius:7px;padding:6px 8px}
+  .learn-note b{color:var(--purple)}
+  .learn-note .step{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;
+                    background:var(--purple);color:#150a1e;font-size:7px;font-weight:900;margin-right:4px}
+  .legend{display:flex;flex-wrap:wrap;gap:8px;font-size:6.5px;letter-spacing:.3px;color:#6f747c}
+  .legend b{color:var(--teal)}
+  .legend .p{color:var(--purple)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="stage">
+  <div class="ribbon">
+    <div class="brand">LOOM <span>GROOVEBOX</span></div>
+    <div class="tag">FM-1 SURFACE · v2</div>
+    <div class="note">K1–K4 are a separate hardware layer; bank scroll moves their 8-control window across the Param screen.</div>
+    <div class="right">BLE CONNECTED · <b>FM-1</b> · BPM 80</div>
+  </div>
+
+  <div class="row">
+    <section class="screen play">
+      <div class="screen-head">
+        <span class="tab active">PLAY</span>
+        <span class="meta">T2 · FM</span>
+        <span class="spacer"></span>
+        <span class="mini">CPU 6%</span>
+        <span class="mini">4/4</span>
+      </div>
+
+      <div class="play-body">
+        <aside class="mixer">
+          <h4>TRACKS</h4>
+          <div class="trk"><span class="dot" style="background:#2ee6c8;color:#2ee6c8"></span><div style="min-width:0"><div class="nm">T1 SUBTRACT</div><div class="bar"><i style="width:62%;background:#2ee6c8"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#8eff4f;color:#8eff4f"></span><div style="min-width:0"><div class="nm">T2 FM</div><div class="bar"><i style="width:74%;background:#8eff4f"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#7f8cff;color:#7f8cff"></span><div style="min-width:0"><div class="nm">T3 WAVETABLE</div><div class="bar"><i style="width:44%;background:#7f8cff"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#ffd166;color:#ffd166"></span><div style="min-width:0"><div class="nm">T4 SAMPLER</div><div class="bar"><i style="width:28%;background:#ffd166"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#ff4f8b;color:#ff4f8b"></span><div style="min-width:0"><div class="nm">T5 GRANULAR</div><div class="bar"><i style="width:36%;background:#ff4f8b"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#ff5b3d;color:#ff5b3d"></span><div style="min-width:0"><div class="nm">T6 FM DRUM</div><div class="bar"><i style="width:52%;background:#ff5b3d"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#c6e64a;color:#c6e64a"></span><div style="min-width:0"><div class="nm">T7 ANALOG DRUM</div><div class="bar"><i style="width:40%;background:#c6e64a"></i></div></div></div>
+          <div class="trk"><span class="dot" style="background:#adadad;color:#adadad"></span><div style="min-width:0"><div class="nm">T8 SAMPLE</div><div class="bar"><i style="width:22%;background:#adadad"></i></div></div></div>
+        </aside>
+
+        <div class="pads">
+          <div class="pad">C3</div><div class="pad">D3</div><div class="pad">E3</div><div class="pad">F3</div>
+          <div class="pad">G3</div><div class="pad">A3</div><div class="pad">B3</div><div class="pad">C4</div>
+          <div class="pad">D4</div><div class="pad">E4</div><div class="pad">F4</div><div class="pad">G4</div>
+          <div class="pad dim">A4</div><div class="pad dim">B4</div><div class="pad dim">C5</div><div class="pad dim">D5</div>
+        </div>
+
+        <div class="right-mini">
+          <div class="rbtn teal">PLAY</div>
+          <div class="rbtn">PARAM</div>
+          <div class="rbtn">SEQ</div>
+          <div class="rbtn">FX</div>
+          <div class="rbtn red">● REC</div>
+        </div>
+      </div>
+
+      <!-- bottom drawer -->
+      <div class="drawer">
+        <div class="grab"></div>
+        <div class="drawer-head">
+          <div class="surface-name">FM-1 SURFACE</div>
+          <div class="bank-pill">BANK 1 / 4 · FILTER / ENV</div>
+          <div class="status on">ARP LATCHED</div>
+          <div class="status warn">SEQ PLAYING · 1/16</div>
+          <div class="spacer"></div>
+          <div class="scl">SCL</div>
+          <div class="status">K1–K4</div>
+        </div>
+
+        <div class="knobs">
+          <div class="kcard"><div class="kmini"></div><div style="min-width:0"><div class="kl">K1 · CUTOFF</div><div class="kv">64</div></div></div>
+          <div class="kcard"><div class="kmini"></div><div style="min-width:0"><div class="kl">K2 · RESONANCE</div><div class="kv">70</div></div></div>
+          <div class="kcard"><div class="kmini"></div><div style="min-width:0"><div class="kl">K3 · FILTER ENV</div><div class="kv">48</div></div></div>
+          <div class="kcard"><div class="kmini"></div><div style="min-width:0"><div class="kl">K4 · DETUNE</div><div class="kv">33</div></div></div>
+        </div>
+        <div class="shiftrow">
+          <div class="shift"><b>K1+SCL</b> · AMP ATK · 12</div>
+          <div class="shift"><b>K2+SCL</b> · AMP REL · 40</div>
+          <div class="shift"><b>K3+SCL</b> · FILT ATK · 8</div>
+          <div class="shift"><b>K4+SCL</b> · FILT REL · 56</div>
+        </div>
+
+        <div class="actions">
+          <div class="act"><b>FX</b><small>FX screen</small></div>
+          <div class="act"><b>HOME</b><small>Play screen</small></div>
+          <div class="act"><b>SAVE</b><small>Save dialog</small></div>
+          <div class="act"><b>ENV</b><small>Param · envelope</small></div>
+          <div class="act"><b>LFO</b><small>Param · LFO</small></div>
+          <div class="act"><b>EDIT</b><small>Param screen</small></div>
+          <div class="act"><b>GLO</b><small>Settings</small></div>
+          <div class="act hot"><b>ARP</b><small>Popup · hold = on</small></div>
+          <div class="act"><b>PLAY</b><small>Transport</small></div>
+          <div class="act"><b>REC</b><small>Transport</small></div>
+        </div>
+
+        <div class="drawer-foot">
+          <span>KNOBS <b>CC 22–25</b></span>
+          <span>SCL <b>CC 26–29</b></span>
+          <span>BANK <b>CC 30</b></span>
+          <span>KEY <b>53–79</b></span>
+          <span class="learn">MIDI LEARN</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen param">
+      <div class="screen-head">
+        <span class="tab active">PARAM</span>
+        <span class="meta">T2 · FM</span>
+        <span class="spacer"></span>
+        <span class="mini">BANK 1 / 4</span>
+        <span class="mini">SCL OFF</span>
+      </div>
+      <div class="param-body">
+        <div class="param-nav">
+          <div class="arrow">‹</div>
+          <div class="bank-name">SECTION 1 / 4 · FILTER / ENV</div>
+          <div class="arrow">›</div>
+          <div class="count">8 of 8 mapped · K1–K4 + SCL</div>
+        </div>
+
+        <div class="param-scroll">
+          <div class="group active">
+            <div class="group-head"><b>FILTER / ENV</b><span>UI box 1 · 8 controls</span><span class="count">K1–K4 + K1S–K4S</span></div>
+            <div class="param-grid">
+              <div class="pknob bound"><div class="kbadge">K1</div><div class="dial"></div><div class="pl">CUTOFF</div><div class="pv">64</div></div>
+              <div class="pknob bound"><div class="kbadge">K2</div><div class="dial"></div><div class="pl">RESONANCE</div><div class="pv">70</div></div>
+              <div class="pknob bound"><div class="kbadge">K3</div><div class="dial"></div><div class="pl">FILTER ENV</div><div class="pv">48</div></div>
+              <div class="pknob bound"><div class="kbadge">K4</div><div class="dial"></div><div class="pl">DETUNE</div><div class="pv">33</div></div>
+              <div class="pknob shift"><div class="kbadge">K1S</div><div class="dial"></div><div class="pl">AMP ATK</div><div class="pv">12</div></div>
+              <div class="pknob shift"><div class="kbadge">K2S</div><div class="dial"></div><div class="pl">AMP REL</div><div class="pv">40</div></div>
+              <div class="pknob shift"><div class="kbadge">K3S</div><div class="dial"></div><div class="pl">FILT ATK</div><div class="pv">8</div></div>
+              <div class="pknob shift"><div class="kbadge">K4S</div><div class="dial"></div><div class="pl">FILT REL</div><div class="pv">56</div></div>
+            </div>
+          </div>
+
+          <div class="group dim">
+            <div class="group-head"><b>OSC 1</b><span>UI box 2 · 5 controls</span><span class="count">K1–K4 + SCL 1</span></div>
+            <div class="mini-grid">
+              <span class="mini-pill">SHAPE</span><span class="mini-pill">LEVEL</span><span class="mini-pill">PITCH</span><span class="mini-pill">FOLD</span><span class="mini-pill">DRIVE</span>
+            </div>
+          </div>
+
+          <div class="group dim">
+            <div class="group-head"><b>OSC 2</b><span>UI box 3 · 5 controls</span><span class="count">K1–K4 + SCL 1</span></div>
+            <div class="mini-grid">
+              <span class="mini-pill">SHAPE</span><span class="mini-pill">LEVEL</span><span class="mini-pill">PITCH</span><span class="mini-pill">FOLD</span><span class="mini-pill">DRIVE</span>
+            </div>
+          </div>
+
+          <div class="group dim">
+            <div class="group-head"><b>OSC 3 / NOISE</b><span>UI box 4 · 3 controls</span><span class="count">K1–K3 only</span></div>
+            <div class="mini-grid">
+              <span class="mini-pill">SHAPE</span><span class="mini-pill">LEVEL</span><span class="mini-pill">NOISE</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="param-foot">
+          <div class="learn-note">
+            <b>MIDI LEARN</b> &nbsp;
+            <span class="step">1</span>Tap LEARN &nbsp;
+            <span class="step">2</span>Wiggle an FM-1 knob &nbsp;
+            <span class="step">3</span>Tap a parameter
+            <span style="color:var(--muted)"> — the knob is re-bound for this bank/slot.</span>
+          </div>
+          <div class="legend">
+            <span><b>K1–K4</b> = CC 22–25</span>
+            <span class="p"><b>K1S–K4S</b> = CC 26–29 (SCL)</span>
+            <span><b>BANK</b> = CC 30</span>
+            <span>Buttons = CC 102–111</span>
+            <span>Keys = notes 53–79</span>
+          </div>
+          <div class="legend" style="color:#8b8d93">
+            Banks are UI boxes, not one flat parameter list. 4 controls → K1–K4; 5–8 → K1–K4 + SCL; more than 8 → a safe subset, with MIDI Learn for the rest.
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+
+<script>
+function fit(){
+  const s = Math.min(1, (window.innerWidth - 32) / 1600);
+  const wrap = document.querySelector('.wrap');
+  const stage = document.querySelector('.stage');
+  stage.style.transform = `scale(${s})`;
+  wrap.style.width = (1600 * s) + 'px';
+  wrap.style.height = (900 * s) + 'px';
+}
+addEventListener('resize', fit);
+fit();
+</script>
+</body>
+</html>

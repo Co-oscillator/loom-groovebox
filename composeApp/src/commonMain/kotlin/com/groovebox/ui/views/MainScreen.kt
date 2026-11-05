@@ -10,6 +10,7 @@ import com.groovebox.GrooveboxViewModel
 import com.groovebox.NativeLib
 import com.groovebox.midi.EmpledManager
 import com.groovebox.midi.MidiManager
+import com.groovebox.controlsurface.LocalControlSurfaceController
 import com.groovebox.EngineType
 import com.groovebox.GridMode
 import com.groovebox.ui.LocalPlatformInfo
@@ -40,6 +41,10 @@ fun MainScreen(
     onRequestBlePermissions: (() -> Unit)? = null
 ) {
     val state = viewModel.state
+    var showArpMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel.controlSurface.arpPopupRequest) {
+        if (viewModel.controlSurface.arpPopupRequest > 0) showArpMenu = true
+    }
     
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val platform = remember {
@@ -62,7 +67,8 @@ fun MainScreen(
         CompositionLocalProvider(
             LocalPlatformInfo provides platformInfo,
             LocalFocusedValue provides null,
-            LocalFocusedSetter provides { newValue -> viewModel.onStateChange(viewModel.state.copy(focusedValue = newValue)) }
+            LocalFocusedSetter provides { newValue -> viewModel.onStateChange(viewModel.state.copy(focusedValue = newValue)) },
+            LocalControlSurfaceController provides viewModel.controlSurface
         ) {
             // UI Sync Loop (30fps polling)
             LaunchedEffect(Unit) {
@@ -116,7 +122,8 @@ fun MainScreen(
                                 onStateChange = viewModel::onStateChange,
                                 nativeLib = nativeLib,
                                 empledManager = empledManager,
-                                midiManager = midiManager
+                                midiManager = midiManager,
+                                controlSurface = viewModel.controlSurface
                             )
                             1 -> ParametersScreen(
                                 viewModel = viewModel,
@@ -226,6 +233,13 @@ fun MainScreen(
                 }
                 }
             }
+            ArpSettingsSheet(
+                isOpen = showArpMenu,
+                onDismiss = { showArpMenu = false },
+                state = state,
+                onStateChange = viewModel::onStateChange,
+                nativeLib = nativeLib
+            )
         }
     }
 }

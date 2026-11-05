@@ -27,6 +27,11 @@ import com.groovebox.ui.components.CompactParameterBox
 import com.groovebox.ui.components.VerticalSlider
 import com.groovebox.ui.components.EngineIcon
 import com.groovebox.ui.theme.getEngineColor
+import com.groovebox.controlsurface.ControlSurfaceGroup
+import com.groovebox.controlsurface.ControlSurfaceScreen
+import com.groovebox.controlsurface.ControlSurfaceScreenBuilder
+import com.groovebox.controlsurface.LocalControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceScreen
 import com.groovebox.ui.components.VerticalSlider
 import com.groovebox.ui.LocalPlatformInfo
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +65,7 @@ import com.groovebox.utils.AudioExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import androidx.compose.animation.core.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -82,7 +88,35 @@ import com.groovebox.TrackState
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ParametersScreen(viewModel: com.groovebox.GrooveboxViewModel, trackIndex: Int, nativeLib: NativeLib, onRecordingSourceChange: (Int) -> Unit = {}) {
+fun ParametersScreen(
+    viewModel: com.groovebox.GrooveboxViewModel,
+    trackIndex: Int,
+    nativeLib: NativeLib,
+    onRecordingSourceChange: (Int) -> Unit = {}
+) {
+    val controller = viewModel.controlSurface
+    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM) }
+    LaunchedEffect(controller, builder) {
+        controller.noteTab(1)
+        snapshotFlow { builder.snapshot() }.collect {
+            controller.publish(ControlSurfaceScreen.PARAM, it)
+        }
+    }
+    CompositionLocalProvider(
+        LocalControlSurfaceController provides controller,
+        LocalControlSurfaceScreen provides builder
+    ) {
+        ParametersScreenContent(viewModel, trackIndex, nativeLib, onRecordingSourceChange)
+    }
+}
+
+@Composable
+private fun ParametersScreenContent(
+    viewModel: com.groovebox.GrooveboxViewModel,
+    trackIndex: Int,
+    nativeLib: NativeLib,
+    onRecordingSourceChange: (Int) -> Unit = {}
+) {
     val state = viewModel.state
     val onStateChange = viewModel::onStateChange
     if (trackIndex < 0 || trackIndex >= state.tracks.size) return
@@ -380,13 +414,15 @@ fun ParameterGroup(title: String, modifier: Modifier = Modifier, titleSize: Int 
     Column(modifier = modifier.padding(vertical = 4.dp)) {
         Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = Color.White, fontSize = titleSize.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF222222), RoundedCornerShape(4.dp))
-                .padding(4.dp)
-        ) {
-            content()
+        ControlSurfaceGroup(title) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF222222), RoundedCornerShape(4.dp))
+                    .padding(4.dp)
+            ) {
+                content()
+            }
         }
     }
 }

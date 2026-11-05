@@ -23,10 +23,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.groovebox.ui.platformShowMessage
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.groovebox.GrooveboxState
 import com.groovebox.NativeLib
 import com.groovebox.EngineType
+import com.groovebox.controlsurface.ControlSurfaceControl
+import com.groovebox.controlsurface.ControlSurfaceScope
+import com.groovebox.controlsurface.LocalControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceGroup
+import com.groovebox.controlsurface.LocalControlSurfaceScreen
 import com.groovebox.ui.LocalFocusedValue
 import com.groovebox.ui.LocalFocusedSetter
 import com.groovebox.ui.theme.getEngineColor
@@ -49,7 +55,9 @@ fun Knob(
     onLocalValueChange: (String?) -> Unit = {}, // New callback for performance
     fullLabel: String? = null,
     detentValue: Float? = null,
-    labelFontSize: androidx.compose.ui.unit.TextUnit? = null
+    labelFontSize: androidx.compose.ui.unit.TextUnit? = null,
+    controlSurfaceScope: ControlSurfaceScope = ControlSurfaceScope.TRACK,
+    controlSurfaceEligible: Boolean = true
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
@@ -73,7 +81,26 @@ fun Knob(
     val isModTarget = latestState.tracks[trackIndex].padModTargetId == parameterId
 
     val engineColor = overrideColor ?: getEngineColor(state.tracks[state.selectedTrackIndex].engineType)
-    
+
+    // --- FM-1 control-surface registration / highlight -------------------
+    val csController = LocalControlSurfaceController.current
+    val csScreen = LocalControlSurfaceScreen.current
+    val csGroup = LocalControlSurfaceGroup.current
+    val csLabel = fullLabel ?: label
+    DisposableEffect(csGroup, parameterId, csLabel, controlSurfaceScope, controlSurfaceEligible) {
+        val control = ControlSurfaceControl(
+            parameterId = parameterId,
+            label = csLabel,
+            scope = controlSurfaceScope,
+            eligible = controlSurfaceEligible
+        )
+        csGroup?.register(control)
+        onDispose { csGroup?.unregister(control) }
+    }
+    val csSlot = if (csController != null && csScreen != null) {
+        csController.slotForParameter(csScreen.screen, parameterId)
+    } else null
+
     // Check if this parameter is locked on the current track (any step)
     val hasLocks = remember(trackIndex, parameterId, state.tracks[trackIndex].steps, state.tracks[trackIndex].drumSteps) {
         val t = state.tracks[trackIndex]
@@ -111,22 +138,43 @@ fun Knob(
                     color = if (isHeld) engineColor.copy(alpha = 0.4f) 
                             else if (state.isParameterLocking) Color.Magenta.copy(alpha = 0.3f) 
                             else if (state.midiLearnActive && state.midiLearnStep == 2 && parameterId >= 0) Color.Yellow.copy(alpha = 0.2f)
+                            else if (csController?.learnActive == true && parameterId >= 0) Color.Yellow.copy(alpha = 0.2f)
                             else if ((state.lfoLearnActive || state.macroLearnActive) && parameterId >= 0) Color.Green.copy(alpha = 0.1f)
                             else if (isBold) Color.Transparent
                             else Color.DarkGray, 
                     shape = RoundedCornerShape(knobSize / 2)
                 )
                 .border(
-                    width = if ((isHeld || state.isParameterLocking || (state.midiLearnActive && state.midiLearnStep == 2 && parameterId >= 0)) && !isBold) 2.dp else 0.dp,
+                    width = if ((isHeld || state.isParameterLocking || (state.midiLearnActive && state.midiLearnStep == 2 && parameterId >= 0) || (csController?.learnActive == true && parameterId >= 0)) && !isBold) 2.dp else 0.dp,
                     color = if (isHeld) engineColor 
                             else if (state.isParameterLocking) Color.Magenta 
                             else if (state.midiLearnActive && state.midiLearnStep == 2 && parameterId >= 0) Color.Yellow
+                            else if (csController?.learnActive == true && parameterId >= 0) Color.Yellow
                             else if ((state.lfoLearnActive || state.macroLearnActive || state.macroSourceLearnActive) && parameterId >= 0) Color.Green
                             else Color.Transparent,
                     shape = RoundedCornerShape(knobSize / 2)
                 )
-                .pointerInput(parameterId, state.isParameterLocking, state.midiLearnActive, state.midiLearnStep, state.lfoLearnActive, state.macroLearnActive, state.macroSourceLearnActive, state.selectedTrackIndex) {
-                    if (state.macroSourceLearnActive) {
+                .pointerInput(
+                    parameterId,
+                    state.isParameterLocking,
+                    state.midiLearnActive,
+                    state.midiLearnStep,
+                    state.lfoLearnActive,
+                    state.macroLearnActive,
+                    state.macroSourceLearnActive,
+                    state.selectedTrackIndex,
+                    csController?.learnActive,
+                    csController?.pendingSlot,
+                    csSlot,
+                    controlSurfaceScope
+                ) {
+                    if (csController?.learnActive == true && csGroup != null) {
+                        detectTapGestures {
+                            if (parameterId >= 0) {
+                                csController.learnTarget(parameterId, csLabel, controlSurfaceScope)
+                            }
+                        }
+                    } else if (state.macroSourceLearnActive) {
                         detectTapGestures {
                             val macroIdx = latestState.macroSourceLearnIndex
                             if (macroIdx != -1) {
@@ -427,6 +475,26 @@ fun Knob(
             }
             if (showValue) {
                 Text(text = displayText, style = MaterialTheme.typography.labelSmall, fontSize = if (displayText.length > 4) 8.sp else 10.sp, maxLines = 1, softWrap = false, color = if (isHeld) Color.White else Color(0xFFEEEEEE).copy(alpha = 0.6f))
+            }
+            if (csSlot != null && csController != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 3.dp, y = (-3).dp)
+                        .background(
+                            if (csSlot >= 4) androidx.compose.ui.graphics.Color(0xFFB388FF)
+                            else androidx.compose.ui.graphics.Color(0xFF00E5FF),
+                            RoundedCornerShape(3.dp)
+                        )
+                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        csController.slotLabel(csSlot),
+                        color = Color.Black,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
         val isTablet = LocalPlatformInfo.current.isTablet

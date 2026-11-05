@@ -8,6 +8,8 @@ import com.groovebox.midi.MidiRouter
 import com.groovebox.midi.MidiCommand
 import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
+import com.groovebox.controlsurface.ControlSurfaceController
+import com.groovebox.controlsurface.ControlSurfaceScope
 
 class GrooveboxViewModel(
     private val nativeLib: NativeLib,
@@ -15,6 +17,70 @@ class GrooveboxViewModel(
 ) {
     val midiRouter = MidiRouter(nativeLib) { command ->
         handleMidiCommand(command)
+    }
+
+    val controlSurface = ControlSurfaceController()
+
+    /** ARP hardware button: short release opens the popup, hold toggles arp. */
+    private var arpPressedAt = 0L
+
+    init {
+        controlSurface.applyValue = { target, normalized ->
+            val value = normalized.coerceIn(0f, 1f)
+            val trackIndex = state.selectedTrackIndex
+            when {
+                target.parameterId in 2000..2015 -> {
+                    val macroIdx = target.parameterId - 2000
+                    if (macroIdx in state.macros.indices) {
+                        nativeLib.setMacroValue(macroIdx, value)
+                        val macros = state.macros.toMutableList()
+                        macros[macroIdx] = macros[macroIdx].copy(value = value)
+                        state = state.copy(macros = macros)
+                    }
+                }
+                target.scope == ControlSurfaceScope.GLOBAL -> {
+                    nativeLib.setParameter(-1, target.parameterId, value)
+                    state = state.copy(
+                        globalParameters = state.globalParameters + (target.parameterId to value),
+                        focusedValue = "${target.label}: ${(value * 100).toInt()}%"
+                    )
+                }
+                else -> {
+                    nativeLib.setParameter(trackIndex, target.parameterId, value)
+                    state = state.copy(
+                        tracks = state.tracks.mapIndexed { i, track ->
+                            if (i == trackIndex) {
+                                track.copy(parameters = track.parameters + (target.parameterId to value))
+                            } else track
+                        },
+                        focusedValue = "${target.label}: ${(value * 100).toInt()}%"
+                    )
+                }
+            }
+        }
+        controlSurface.onButton = { index, down ->
+            if (index == 7) {
+                if (down) {
+                    if (arpPressedAt == 0L) arpPressedAt = System.currentTimeMillis()
+                } else if (arpPressedAt != 0L) {
+                    val heldMs = System.currentTimeMillis() - arpPressedAt
+                    arpPressedAt = 0L
+                    if (heldMs >= 500) toggleArpFromSurface()
+                    else controlSurface.requestArpPopup()
+                }
+            } else if (down) {
+                when (index) {
+                    0 -> setSelectedTab(3)   // FX
+                    1 -> setSelectedTab(0)   // HOME
+                    2 -> setSelectedTab(5)   // SAVE (project save lives in Settings)
+                    3, 4 -> setSelectedTab(4) // ENV / LFO (Patch)
+                    5 -> setSelectedTab(1)   // EDIT (Param)
+                    6 -> setSelectedTab(5)   // GLO (Settings)
+                    8 -> toggleTransportFromSurface()
+                    9 -> toggleRecordFromSurface()
+                }
+            }
+        }
     }
 
     var state by mutableStateOf(createInitialState())
@@ -434,7 +500,51 @@ class GrooveboxViewModel(
     }
 
     fun processMidiMessage(data: ByteArray, sourceDeviceId: String? = null) {
+        // FM-1 control-surface CCs are reserved; they drive the surface rather
+        // than the normal per-track CC/MIDI-learn routing.
+        if (controlSurface.handleMidi(data, state.selectedTab)) return
         midiRouter.processMidiMessage(data, state, sourceDeviceId)
+    }
+
+    private fun toggleTransportFromSurface() {
+        val playing = !state.isPlaying
+        nativeLib.setPlaying(playing)
+        if (!playing) nativeLib.setIsRecording(false)
+        state = state.copy(isPlaying = playing, isRecording = if (playing) state.isRecording else false)
+        syncMidiClock()
+    }
+
+    private fun toggleRecordFromSurface() {
+        val recording = !state.isRecording
+        nativeLib.setIsRecording(recording)
+        state = state.copy(isRecording = recording)
+    }
+
+    private fun toggleArpFromSurface() {
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        val arp = track.arpConfig
+        val turningOn = arp.mode == ArpMode.OFF
+        val nextMode = if (turningOn) ArpMode.UP else ArpMode.OFF
+        val nextLatched = if (turningOn) arp.isLatched else false
+        state = state.copy(
+            tracks = state.tracks.mapIndexed { i, t ->
+                if (i == trackIndex) t.copy(arpConfig = t.arpConfig.copy(mode = nextMode, isLatched = nextLatched)) else t
+            }
+        )
+        nativeLib.setArpConfig(
+            trackIndex,
+            nextMode.ordinal,
+            arp.octaves,
+            arp.inversion,
+            nextLatched,
+            arp.isMutated,
+            arp.rhythms.map { it.toBooleanArray() }.toTypedArray(),
+            arp.randomSequence.toIntArray(),
+            arp.gateLengths.toFloatArray(),
+            arp.probability,
+            arp.weird
+        )
     }
 
     // --- MIDI output pump -----------------------------------------------

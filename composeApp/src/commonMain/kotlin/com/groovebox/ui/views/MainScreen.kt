@@ -151,7 +151,9 @@ fun MainScreen(
                                 onStateChange = viewModel::onStateChange,
                                 nativeLib = nativeLib,
                                 midiManager = midiManager,
-                                onRequestBlePermissions = onRequestBlePermissions
+                                onRequestBlePermissions = onRequestBlePermissions,
+                                saveRequest = viewModel.saveDialogRequest,
+                                onSaveRequestHandled = viewModel::consumeSaveDialogRequest
                             )
                         }
 

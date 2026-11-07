@@ -242,7 +242,7 @@ class ControlSurfaceController {
                 bank(value, tab)
                 return true
             }
-            in 102..111 -> {
+            in 102..112 -> {
                 val index = cc - 102
                 val isDown = value > 0
                 val wasDown = buttonsDown.contains(index)

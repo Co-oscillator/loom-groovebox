@@ -72,12 +72,13 @@ class GrooveboxViewModel(
                 when (index) {
                     0 -> setSelectedTab(3)   // FX
                     1 -> setSelectedTab(0)   // HOME
-                    2 -> setSelectedTab(5)   // SAVE (project save lives in Settings)
+                    2 -> { setSelectedTab(5); requestSaveDialog() } // SAVE (project dialog)
                     3, 4 -> setSelectedTab(4) // ENV / LFO (Patch)
                     5 -> setSelectedTab(1)   // EDIT (Param)
                     6 -> setSelectedTab(5)   // GLO (Settings)
                     8 -> toggleTransportFromSurface()
                     9 -> toggleRecordFromSurface()
+                    10 -> setSelectedTab(2)  // SEQ
                 }
             }
         }
@@ -85,6 +86,17 @@ class GrooveboxViewModel(
 
     var state by mutableStateOf(createInitialState())
         private set
+
+    var saveDialogRequest by mutableStateOf(0)
+        private set
+
+    fun requestSaveDialog() {
+        saveDialogRequest++
+    }
+
+    fun consumeSaveDialogRequest() {
+        saveDialogRequest = 0
+    }
 
     fun onStateChange(update: GrooveboxState) {
         state = update

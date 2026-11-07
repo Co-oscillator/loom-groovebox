@@ -1055,7 +1055,7 @@ fun MainScreen(
                 2 -> SequencerView(viewModel, nativeLib, empledManager)
                 3 -> GlobalEffectsView(state, onStateChange, nativeLib)
                 4 -> RoutingScreen(state, onStateChange, nativeLib)
-                5 -> SettingsScreen(state, onStateChange, nativeLib, midiManager, onRequestBlePermissions)
+                5 -> SettingsScreen(state, onStateChange, nativeLib, midiManager, onRequestBlePermissions, saveRequest = viewModel.saveDialogRequest, onSaveRequestHandled = viewModel::consumeSaveDialogRequest)
             }
             
             if (state.showCpuMonitor) {

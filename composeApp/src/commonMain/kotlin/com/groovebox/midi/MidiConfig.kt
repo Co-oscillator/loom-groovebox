@@ -88,7 +88,7 @@ data class MidiSettings(
     /**
      * Hide the FM-1 control-surface drawer, Param/FX bank bar and knob badges.
      * While hidden, the reserved FM-1 CC range is not consumed, so another
-     * controller can use CC 22-30 and 102-111 normally.
+     * controller can use CC 22-30 and 102-112 normally.
      */
     val hideFm1ControlSurfaceUi: Boolean = false
 ) : java.io.Serializable {

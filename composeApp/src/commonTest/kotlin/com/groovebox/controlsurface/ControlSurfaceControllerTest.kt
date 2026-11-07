@@ -79,6 +79,7 @@ class ControlSurfaceControllerTest {
         assertTrue(controller.handleCC(22, 10, tab = 1))
         assertTrue(controller.handleCC(30, 10, tab = 1))
         assertTrue(controller.handleCC(102, 127, tab = 1))
+        assertTrue(controller.handleCC(112, 127, tab = 1))
         assertFalse(controller.handleCC(74, 10, tab = 1))
     }
 

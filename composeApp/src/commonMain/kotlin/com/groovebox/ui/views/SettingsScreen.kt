@@ -56,7 +56,9 @@ fun SettingsScreen(
     onStateChange: (GrooveboxState) -> Unit,
     nativeLib: NativeLib,
     midiManager: MidiManager? = null,
-    onRequestBlePermissions: (() -> Unit)? = null
+    onRequestBlePermissions: (() -> Unit)? = null,
+    saveRequest: Int = 0,
+    onSaveRequestHandled: () -> Unit = {}
 ) {
     // val context = LocalContext.current // Removed
     var mappingStripIndex by remember { mutableStateOf(-1) }
@@ -70,6 +72,12 @@ fun SettingsScreen(
         var showSaveDialog by remember { mutableStateOf(false) }
         var showLoadDialog by remember { mutableStateOf(false) }
         var showExportDialog by remember { mutableStateOf(false) }
+        LaunchedEffect(saveRequest) {
+            if (saveRequest > 0) {
+                showSaveDialog = true
+                onSaveRequestHandled()
+            }
+        }
 
         if (showSaveDialog) {
             var fileName by remember { mutableStateOf("") }
@@ -445,7 +453,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("FM-1 Control-Surface UI", style = MaterialTheme.typography.labelMedium, color = Color.White)
                         Text(
-                            "Drawer, Param/FX bank bar and knob badges. Hidden frees CC 22–30 and 102–111.",
+                            "Drawer, Param/FX bank bar and knob badges. Hidden frees CC 22–30 and 102–112.",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.Gray
                         )

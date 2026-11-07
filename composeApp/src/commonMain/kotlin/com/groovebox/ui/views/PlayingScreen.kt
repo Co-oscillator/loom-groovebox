@@ -2423,7 +2423,11 @@ fun PlayingScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    Row(modifier = Modifier.fillMaxSize()) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = if (controlSurface != null) 40.dp else 0.dp)
+    ) {
         Box(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
             TouchStripsPanel(state, onStateChange, nativeLib, engineColor)
         }

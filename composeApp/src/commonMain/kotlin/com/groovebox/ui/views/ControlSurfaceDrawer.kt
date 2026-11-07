@@ -67,7 +67,7 @@ fun ControlSurfaceDrawer(
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
+            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
                     verticalAlignment = Alignment.CenterVertically
@@ -104,13 +104,15 @@ fun ControlSurfaceDrawer(
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
-                            onClick = { controller.stepBank(-1, state.selectedTab) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp)
+                        Box(
+                            modifier = Modifier
+                                .clickable { controller.stepBank(-1, state.selectedTab) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) { Text("‹", color = Color(0xFF00E5FF), fontSize = 14.sp) }
-                        TextButton(
-                            onClick = { controller.stepBank(1, state.selectedTab) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp)
+                        Box(
+                            modifier = Modifier
+                                .clickable { controller.stepBank(1, state.selectedTab) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) { Text("›", color = Color(0xFF00E5FF), fontSize = 14.sp) }
                     }
                     Text(
@@ -125,7 +127,10 @@ fun ControlSurfaceDrawer(
                     enter = expandVertically(),
                     exit = shrinkVertically()
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.padding(bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -156,7 +161,7 @@ fun ControlSurfaceDrawer(
 
                         if (section == null) {
                             Text(
-                                "Open PARAM or FX once so Loom can register this engine's UI boxes.",
+                                "Open PARAM or FX once so Loom can register this engine's UI boxes. In the FM-1 emulator, set MIDI Out to IAC and tick Control surface.",
                                 color = Color.Gray,
                                 fontSize = 9.sp
                             )

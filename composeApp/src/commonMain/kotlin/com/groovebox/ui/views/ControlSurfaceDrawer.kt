@@ -67,7 +67,7 @@ fun ControlSurfaceDrawer(
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
                     verticalAlignment = Alignment.CenterVertically
@@ -235,6 +235,16 @@ fun ControlSurfaceDrawer(
                             }
                         }
 
+                        if (controller.learnActive) {
+                            Text(
+                                controller.pendingSlot?.let {
+                                    "${controller.slotLabel(it)} selected — tap a parameter on PARAM or FX."
+                                } ?: "Wiggle an FM-1 knob to choose the slot, then tap a parameter.",
+                                color = Color(0xFFFFE082),
+                                fontSize = 8.sp
+                            )
+                        }
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -259,16 +269,6 @@ fun ControlSurfaceDrawer(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                        }
-
-                        if (controller.learnActive) {
-                            Text(
-                                controller.pendingSlot?.let {
-                                    "${controller.slotLabel(it)} selected — tap a parameter on PARAM or FX."
-                                } ?: "Wiggle an FM-1 knob to choose the slot, then tap a parameter.",
-                                color = Color(0xFFFFE082),
-                                fontSize = 8.sp
-                            )
                         }
                     }
                 }

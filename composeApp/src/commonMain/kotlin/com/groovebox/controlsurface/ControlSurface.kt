@@ -56,12 +56,16 @@ class ControlSurfaceGroupBuilder(
 
 /** Collects the visual boxes in composition order for one screen. */
 @Stable
-class ControlSurfaceScreenBuilder(val screen: ControlSurfaceScreen) {
+class ControlSurfaceScreenBuilder(
+    val screen: ControlSurfaceScreen,
+    val scopeKey: String = ""
+) {
     val groups = mutableStateListOf<ControlSurfaceGroupBuilder>()
     private val usedIds = mutableSetOf<String>()
 
     fun newGroup(title: String): ControlSurfaceGroupBuilder {
-        val base = "${screen.name}:${title.uppercase().replace(' ', '_')}"
+        val scope = if (scopeKey.isBlank()) "" else "$scopeKey:"
+        val base = "${screen.name}:$scope${title.uppercase().replace(' ', '_')}"
         var id = base
         var suffix = 1
         while (id in usedIds) {

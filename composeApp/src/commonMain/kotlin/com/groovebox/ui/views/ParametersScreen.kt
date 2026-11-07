@@ -95,7 +95,10 @@ fun ParametersScreen(
     onRecordingSourceChange: (Int) -> Unit = {}
 ) {
     val controller = viewModel.controlSurface
-    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM) }
+    val engineKey = viewModel.state.tracks.getOrNull(trackIndex)?.engineType?.name ?: "NONE"
+    val builder = remember(engineKey) {
+        ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = engineKey)
+    }
     LaunchedEffect(controller, builder) {
         controller.noteTab(1)
         snapshotFlow { builder.snapshot() }.collect {

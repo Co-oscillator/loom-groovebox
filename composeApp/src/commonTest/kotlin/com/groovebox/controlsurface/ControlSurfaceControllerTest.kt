@@ -84,17 +84,25 @@ class ControlSurfaceControllerTest {
 
     @Test
     fun sectionIdsStayStableWhenTheScreenIsRebuilt() {
-        val first = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM)
+        val first = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
         first.newGroup("FILTER")
         first.newGroup("FILTER")
         first.newGroup("AMP ENV")
 
-        val second = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM)
+        val second = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
         second.newGroup("FILTER")
         second.newGroup("FILTER")
         second.newGroup("AMP ENV")
 
         assertEquals(first.groups.map { it.id }, second.groups.map { it.id })
+    }
+
+    @Test
+    fun sectionIdsAreScopedPerEngine() {
+        val subtractive = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
+        val wavetable = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "WAVETABLE")
+
+        assertTrue(subtractive.newGroup("FILTER").id != wavetable.newGroup("FILTER").id)
     }
 
     @Test

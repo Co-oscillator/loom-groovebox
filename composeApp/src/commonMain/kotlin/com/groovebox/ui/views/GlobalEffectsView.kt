@@ -47,7 +47,7 @@ fun GlobalEffectsView(
     nativeLib: NativeLib
 ) {
     val controller = LocalControlSurfaceController.current
-    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.FX) }
+    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.FX, scopeKey = "FX") }
     LaunchedEffect(controller, builder) {
         controller?.noteTab(3)
         if (controller != null) {

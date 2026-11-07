@@ -110,7 +110,7 @@ fun ControlSurfaceBankBar(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    if (controller.learnActive) "CANCEL LEARN" else "MIDI LEARN",
+                    if (controller.learnActive) "CANCEL FM-1 LEARN" else "FM-1 MIDI LEARN",
                     color = Color(0xFFB388FF),
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold

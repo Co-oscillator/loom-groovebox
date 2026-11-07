@@ -167,75 +167,90 @@ fun ControlSurfaceDrawer(
                             )
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (slot in 0..3) {
-                                    ControlSurfaceSlotCard(
+                                for (slot in 0..1) {
+                                    ControlSurfaceKnobCard(
                                         controller = controller,
                                         screen = screen,
-                                        slot = slot,
+                                        baseSlot = slot,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (slot in 4..7) {
-                                    ControlSurfaceSlotCard(
+                                for (slot in 2..3) {
+                                    ControlSurfaceKnobCard(
                                         controller = controller,
                                         screen = screen,
-                                        slot = slot,
+                                        baseSlot = slot,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val actions = listOf(
-                                "FX", "HOME", "SAVE", "ENV", "LFO",
-                                "EDIT", "GLO", "ARP", "PLAY", "REC"
+                        val buttonRows = listOf(
+                            listOf(
+                                ControlSurfaceAction("FX", "FX", 0),
+                                ControlSurfaceAction("SCL", "SHIFT", null),
+                                ControlSurfaceAction("ENV", "ENV", 3),
+                                ControlSurfaceAction("LFO", "LFO", 4),
+                                ControlSurfaceAction("EDIT", "PARAM", 5),
+                                ControlSurfaceAction("GLO", "GLO", 6)
+                            ),
+                            listOf(
+                                ControlSurfaceAction("HOME", "PLAY", 1),
+                                ControlSurfaceAction("SAVE", "SAVE", 2),
+                                ControlSurfaceAction("ARP", "POPUP", 7),
+                                ControlSurfaceAction("SEQ", "SEQ", 10),
+                                ControlSurfaceAction("PLAY", "TRANSPORT", 8),
+                                ControlSurfaceAction("REC", "REC", 9)
                             )
-                            actions.forEachIndexed { i, label ->
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable {
-                                            controller.onButton?.invoke(i, true)
-                                            controller.onButton?.invoke(i, false)
-                                        }
-                                        .background(
-                                            if (label == "ARP" && arpOn) Color(0xFF2A1C08) else Color(0xFF111316),
-                                            RoundedCornerShape(6.dp)
+                        )
+                        buttonRows.forEachIndexed { rowIndex, actions ->
+                            if (rowIndex > 0) Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                actions.forEach { action ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable(enabled = action.index != null) {
+                                                val index = action.index ?: return@clickable
+                                                controller.onButton?.invoke(index, true)
+                                                controller.onButton?.invoke(index, false)
+                                            }
+                                            .background(
+                                                when {
+                                                    action.label == "ARP" && arpOn -> Color(0xFF2A1C08)
+                                                    action.label == "SCL" -> Color(0xFF17121E)
+                                                    else -> Color(0xFF111316)
+                                                },
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            action.label,
+                                            color = when {
+                                                action.label == "ARP" && arpOn -> Color(0xFFFFB74D)
+                                                action.label == "SCL" -> Color(0xFFB388FF)
+                                                else -> Color(0xFFDFE2E6)
+                                            },
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
                                         )
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        label,
-                                        color = if (label == "ARP" && arpOn) Color(0xFFFFB74D) else Color(0xFFDFE2E6),
-                                        fontSize = 7.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        when (i) {
-                                            0 -> "FX"
-                                            1 -> "PLAY"
-                                            2 -> "SAVE"
-                                            3 -> "ENV"
-                                            4 -> "LFO"
-                                            5 -> "PARAM"
-                                            6 -> "GLO"
-                                            7 -> "HOLD=ON"
-                                            8 -> "TRANSPORT"
-                                            else -> "REC"
-                                        },
-                                        color = Color.Gray,
-                                        fontSize = 5.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                        Text(
+                                            action.hint,
+                                            color = Color.Gray,
+                                            fontSize = 5.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -268,7 +283,7 @@ fun ControlSurfaceDrawer(
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)
                             ) {
                                 Text(
-                                    if (controller.learnActive) "CANCEL LEARN" else "MIDI LEARN",
+                                    if (controller.learnActive) "CANCEL FM-1 LEARN" else "FM-1 MIDI LEARN",
                                     color = Color(0xFFB388FF),
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold
@@ -283,44 +298,74 @@ fun ControlSurfaceDrawer(
 }
 
 @Composable
-private fun ControlSurfaceSlotCard(
+private fun ControlSurfaceKnobCard(
     controller: ControlSurfaceController,
     screen: ControlSurfaceScreen,
-    slot: Int,
+    baseSlot: Int,
     modifier: Modifier = Modifier
 ) {
-    val target = controller.targetForSlot(screen, slot)
-    val value = controller.knobValues.getOrNull(slot) ?: 64f
-    val isShift = slot >= 4
+    val normal = controller.targetForSlot(screen, baseSlot)
+    val shift = controller.targetForSlot(screen, baseSlot + 4)
+    val normalValue = controller.knobValues.getOrNull(baseSlot) ?: 64f
+    val shiftValue = controller.knobValues.getOrNull(baseSlot + 4) ?: 64f
+
     Column(
         modifier = modifier
-            .background(
-                if (isShift) Color(0xFF130E1B) else Color(0xFF0A1012),
-                RoundedCornerShape(6.dp)
-            )
-            .padding(horizontal = 5.dp, vertical = 4.dp)
+            .background(Color(0xFF0A1012), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                controller.slotLabel(slot),
-                color = if (isShift) Color(0xFFB388FF) else Color(0xFF00E5FF),
+                controller.slotLabel(baseSlot),
+                color = Color(0xFF00E5FF),
                 fontSize = 7.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                target?.label?.uppercase() ?: "UNBOUND",
-                color = if (target == null) Color.DarkGray else Color(0xFFE8FBFD),
+                normal?.label?.uppercase() ?: "UNBOUND",
+                color = if (normal == null) Color.DarkGray else Color(0xFFE8FBFD),
                 fontSize = 6.5.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (normal == null) "—" else "${normalValue.toInt()}",
+                color = if (normal == null) Color.DarkGray else Color(0xFF00E5FF),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold
             )
         }
-        Text(
-            if (target == null) "—" else "${value.toInt()}",
-            color = if (target == null) Color.DarkGray else if (isShift) Color(0xFFB388FF) else Color(0xFF00E5FF),
-            fontSize = 8.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                controller.slotLabel(baseSlot + 4),
+                color = Color(0xFFB388FF),
+                fontSize = 7.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                shift?.label?.uppercase() ?: "UNBOUND",
+                color = if (shift == null) Color.DarkGray else Color(0xFFD9C2FF),
+                fontSize = 6.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (shift == null) "—" else "${shiftValue.toInt()}",
+                color = if (shift == null) Color.DarkGray else Color(0xFFB388FF),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
+
+private data class ControlSurfaceAction(
+    val label: String,
+    val hint: String,
+    val index: Int?
+)

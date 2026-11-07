@@ -57,7 +57,14 @@ fun GlobalEffectsView(
         }
     }
     CompositionLocalProvider(LocalControlSurfaceScreen provides builder) {
-        GlobalEffectsViewContent(state, onStateChange, nativeLib)
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (controller != null) {
+                ControlSurfaceBankBar(controller, tab = 3)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                GlobalEffectsViewContent(state, onStateChange, nativeLib)
+            }
+        }
     }
 }
 

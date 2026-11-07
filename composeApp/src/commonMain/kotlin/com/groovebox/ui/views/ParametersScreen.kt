@@ -106,7 +106,12 @@ fun ParametersScreen(
         LocalControlSurfaceController provides controller,
         LocalControlSurfaceScreen provides builder
     ) {
-        ParametersScreenContent(viewModel, trackIndex, nativeLib, onRecordingSourceChange)
+        Column(modifier = Modifier.fillMaxSize()) {
+            ControlSurfaceBankBar(controller, tab = 1)
+            Box(modifier = Modifier.weight(1f)) {
+                ParametersScreenContent(viewModel, trackIndex, nativeLib, onRecordingSourceChange)
+            }
+        }
     }
 }
 

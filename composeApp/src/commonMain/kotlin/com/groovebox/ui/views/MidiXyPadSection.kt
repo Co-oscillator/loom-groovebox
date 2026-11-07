@@ -144,16 +144,7 @@ fun MidiXyPadSection(midiManager: MidiManager) {
                 contentAlignment = Alignment.Center
             ) {
                 val padSize = minOf(maxHeight * 0.86f, maxWidth * 0.62f).coerceAtMost(640.dp)
-                IconButton(
-                    onClick = { showExpanded = false },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close XY pad",
-                        tint = Color(0xFF00E5FF)
-                    )
-                }
+                val sideWidth = minOf(420.dp, (maxWidth - padSize - 72.dp).coerceAtLeast(220.dp))
                 Row(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -169,14 +160,27 @@ fun MidiXyPadSection(midiManager: MidiManager) {
                     )
                     Spacer(modifier = Modifier.width(24.dp))
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.width(sideWidth),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            "MIDI XY PAD",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFF00E5FF)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "MIDI XY PAD",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF00E5FF)
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(onClick = { showExpanded = false }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close XY pad",
+                                    tint = Color(0xFF00E5FF)
+                                )
+                            }
+                        }
                         Text(
                             "X CC $xCc ${x.roundToInt()}\nY CC $yCc ${y.roundToInt()}",
                             style = MaterialTheme.typography.labelMedium,

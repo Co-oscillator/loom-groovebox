@@ -95,7 +95,12 @@ fun ParametersScreen(
     onRecordingSourceChange: (Int) -> Unit = {}
 ) {
     val controller = viewModel.controlSurface
+    val fm1Visible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
     val engineKey = viewModel.state.tracks.getOrNull(trackIndex)?.engineType?.name ?: "NONE"
+    if (!fm1Visible) {
+        ParametersScreenContent(viewModel, trackIndex, nativeLib, onRecordingSourceChange)
+        return
+    }
     val builder = remember(engineKey) {
         ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = engineKey)
     }

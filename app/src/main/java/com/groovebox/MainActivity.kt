@@ -658,6 +658,7 @@ fun MainScreen(
     onStateChange: (GrooveboxState) -> Unit
 ) {
     val state = viewModel.state
+    val fm1SurfaceVisible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
     
     var localFocusedValue by remember { mutableStateOf<String?>(null) }
     
@@ -1042,7 +1043,14 @@ fun MainScreen(
                 )
         ) {
             when (state.selectedTab) {
-                0 -> PlayingScreen(state, onStateChange, nativeLib, empledManager, midiManager, viewModel.controlSurface)
+                0 -> PlayingScreen(
+                    state,
+                    onStateChange,
+                    nativeLib,
+                    empledManager,
+                    midiManager,
+                    if (fm1SurfaceVisible) viewModel.controlSurface else null
+                )
                 1 -> ParametersScreen(viewModel, state.selectedTrackIndex, nativeLib, onRecordingSourceChange = onRecordingSourceChange)
                 2 -> SequencerView(viewModel, nativeLib, empledManager)
                 3 -> GlobalEffectsView(state, onStateChange, nativeLib)

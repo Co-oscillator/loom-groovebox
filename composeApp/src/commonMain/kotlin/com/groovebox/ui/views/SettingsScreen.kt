@@ -440,6 +440,26 @@ fun SettingsScreen(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("FM-1 Control-Surface UI", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Text(
+                            "Drawer, Param/FX bank bar and knob badges. Hidden frees CC 22–30 and 102–111.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
+                    }
+                    Switch(
+                        checked = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi,
+                        onCheckedChange = { visible ->
+                            com.groovebox.midi.MidiConfigStore.update {
+                                it.copy(hideFm1ControlSurfaceUi = !visible)
+                            }
+                        }
+                    )
+                }
+
                 if (LocalPlatformInfo.current.platform == "macos") {
                     Spacer(modifier = Modifier.height(16.dp))
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

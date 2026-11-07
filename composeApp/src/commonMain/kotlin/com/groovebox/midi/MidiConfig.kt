@@ -84,7 +84,13 @@ data class MidiSettings(
     /** Allow polyphonic key pressure to drive per-voice modulation. */
     val polyAftertouchEnabled: Boolean = true,
     /** Pitch-wheel range in semitones for incoming 0xE0 messages. */
-    val pitchBendRange: Int = 2
+    val pitchBendRange: Int = 2,
+    /**
+     * Hide the FM-1 control-surface drawer, Param/FX bank bar and knob badges.
+     * While hidden, the reserved FM-1 CC range is not consumed, so another
+     * controller can use CC 22-30 and 102-111 normally.
+     */
+    val hideFm1ControlSurfaceUi: Boolean = false
 ) : java.io.Serializable {
     companion object {
         private const val serialVersionUID = 1L
@@ -153,7 +159,8 @@ object MidiConfigStore {
             clockInDeviceId = value.clockInDeviceId?.takeIf { it.isNotBlank() },
             aftertouchEnabled = if (legacy) true else value.aftertouchEnabled,
             polyAftertouchEnabled = if (legacy) true else value.polyAftertouchEnabled,
-            pitchBendRange = value.pitchBendRange.takeIf { it in 1..24 } ?: 2
+            pitchBendRange = value.pitchBendRange.takeIf { it in 1..24 } ?: 2,
+            hideFm1ControlSurfaceUi = value.hideFm1ControlSurfaceUi
         )
     }
 

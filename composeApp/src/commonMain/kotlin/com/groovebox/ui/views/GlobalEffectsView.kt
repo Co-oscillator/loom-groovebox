@@ -46,6 +46,11 @@ fun GlobalEffectsView(
     onStateChange: (GrooveboxState) -> Unit,
     nativeLib: NativeLib
 ) {
+    val fm1Visible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
+    if (!fm1Visible) {
+        GlobalEffectsViewContent(state, onStateChange, nativeLib)
+        return
+    }
     val controller = LocalControlSurfaceController.current
     val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.FX, scopeKey = "FX") }
     LaunchedEffect(controller, builder) {

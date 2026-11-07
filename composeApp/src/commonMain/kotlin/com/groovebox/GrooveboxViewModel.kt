@@ -501,8 +501,10 @@ class GrooveboxViewModel(
 
     fun processMidiMessage(data: ByteArray, sourceDeviceId: String? = null) {
         // FM-1 control-surface CCs are reserved; they drive the surface rather
-        // than the normal per-track CC/MIDI-learn routing.
-        if (controlSurface.handleMidi(data, state.selectedTab)) return
+        // than the normal per-track CC/MIDI-learn routing. When the surface UI
+        // is hidden the range is released for other controllers.
+        if (!MidiConfigStore.current().hideFm1ControlSurfaceUi &&
+            controlSurface.handleMidi(data, state.selectedTab)) return
         midiRouter.processMidiMessage(data, state, sourceDeviceId)
     }
 

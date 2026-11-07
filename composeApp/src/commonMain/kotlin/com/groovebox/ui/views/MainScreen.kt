@@ -41,6 +41,7 @@ fun MainScreen(
     onRequestBlePermissions: (() -> Unit)? = null
 ) {
     val state = viewModel.state
+    val fm1SurfaceVisible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
     var showArpMenu by remember { mutableStateOf(false) }
     LaunchedEffect(viewModel.controlSurface.arpPopupRequest) {
         if (viewModel.controlSurface.arpPopupRequest > 0) showArpMenu = true
@@ -123,7 +124,7 @@ fun MainScreen(
                                 nativeLib = nativeLib,
                                 empledManager = empledManager,
                                 midiManager = midiManager,
-                                controlSurface = viewModel.controlSurface
+                                controlSurface = if (fm1SurfaceVisible) viewModel.controlSurface else null
                             )
                             1 -> ParametersScreen(
                                 viewModel = viewModel,

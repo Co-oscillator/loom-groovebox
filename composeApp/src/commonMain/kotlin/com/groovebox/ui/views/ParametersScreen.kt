@@ -679,6 +679,9 @@ fun RecordingStrip(
     selectedSlice: Int? = null,
     extraControls: (@Composable () -> Unit)? = null 
 ) {
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val latestTrackIndex by rememberUpdatedState(trackIndex)
     val engineColor = getEngineColor(track.engineType)
     val scope = rememberCoroutineScope()
     var previewJob by remember { mutableStateOf<Job?>(null) }
@@ -954,15 +957,15 @@ fun RecordingStrip(
                         .graphicsLayer { if (isRecording) { scaleX = animScale; scaleY = animScale } }
                         .background(if (isRecording) Color.Red else Color.Red.copy(alpha = 0.3f), CircleShape)
                         .border(2.dp, Color.Red, CircleShape)
-                        .pointerInput(trackIndex, state.isRecordingLocked) {
+                        .pointerInput(trackIndex) {
                             while (true) {
                                 awaitPointerEventScope {
                                     val down = awaitFirstDown(requireUnconsumed = false)
-                                    
-                                    if (state.isRecordingLocked) {
+                                    val cur = latestState
+                                    if (cur.isRecordingLocked) {
                                         // Toggle Mode
                                         if (latestIsRecording) {
-                                            onStateChange(state.copy(isRecordingLocked = false))
+                                            latestOnStateChange(cur.copy(isRecordingLocked = false))
                                             nativeLib?.setRecordingLocked(false)
                                             latestOnStop()
                                         } else {
@@ -1030,47 +1033,49 @@ fun RecordingStrip(
                         val currentSlicePoints = slicePoints
                         val currentSlices = slices ?: 0
 
-                        if (isScrubMode && state.midiLearnActive && state.midiLearnStep == 2) {
+                        val cur = latestState
+                        val tIdx = latestTrackIndex
+                        if (isScrubMode && cur.midiLearnActive && cur.midiLearnStep == 2) {
                             // MIDI LEARN: Assign scrub position (param 360) to selected strip/knob
-                            val stripIdx = state.midiLearnSelectedStrip ?: return@awaitEachGesture
+                            val stripIdx = cur.midiLearnSelectedStrip ?: return@awaitEachGesture
                             val newState = if (stripIdx < 4) {
-                                val newRoutings = state.stripRoutings.map {
+                                val newRoutings = cur.stripRoutings.map {
                                     if (it.stripIndex == stripIdx) it.copy(targetType = 1, targetId = 360, parameterName = "Scrub Pos")
                                     else it
                                 }
-                                state.copy(stripRoutings = newRoutings, midiLearnActive = false, midiLearnStep = 0, midiLearnSelectedStrip = null, selectedTab = 0)
+                                cur.copy(stripRoutings = newRoutings, midiLearnActive = false, midiLearnStep = 0, midiLearnSelectedStrip = null, selectedTab = 0)
                             } else {
                                 val knobIdx = stripIdx - 4
-                                val newRoutings = state.knobRoutings.mapIndexed { idx, item ->
+                                val newRoutings = cur.knobRoutings.mapIndexed { idx, item ->
                                     if (idx == knobIdx) item.copy(targetType = 1, targetId = 360, parameterName = "Scrub Pos")
                                 else item
                                 }
-                                state.copy(knobRoutings = newRoutings, midiLearnActive = false, midiLearnStep = 0, midiLearnSelectedStrip = null, selectedTab = 0)
+                                cur.copy(knobRoutings = newRoutings, midiLearnActive = false, midiLearnStep = 0, midiLearnSelectedStrip = null, selectedTab = 0)
                             }
-                            onStateChange(newState)
+                            latestOnStateChange(newState)
                             return@awaitEachGesture
-                        } else if (isScrubMode && state.lfoLearnActive) {
+                        } else if (isScrubMode && cur.lfoLearnActive) {
                             // LFO LEARN: Assign scrub position as LFO target
-                            val lfoIdx = state.lfoLearnLfoIndex
+                            val lfoIdx = cur.lfoLearnLfoIndex
                             if (lfoIdx != -1) {
-                                nativeLib?.let { nl -> nl.setRouting(trackIndex, -1, 2 + lfoIdx, 5, 1.0f, 360) }
-                                val newLfos = state.lfos.toMutableList()
+                                nativeLib?.let { nl -> nl.setRouting(tIdx, -1, 2 + lfoIdx, 5, 1.0f, 360) }
+                                val newLfos = cur.lfos.toMutableList()
                                 newLfos[lfoIdx] = newLfos[lfoIdx].copy(targetType = 1, targetId = 360, targetLabel = "Scrub Pos")
-                                onStateChange(state.copy(lfos = newLfos, lfoLearnActive = false))
+                                latestOnStateChange(cur.copy(lfos = newLfos, lfoLearnActive = false))
                             }
                             return@awaitEachGesture
-                        } else if (isScrubMode && state.macroLearnActive) {
+                        } else if (isScrubMode && cur.macroLearnActive) {
                             // MACRO LEARN: Assign scrub position as macro target
-                            val macroIdx = state.macroLearnMacroIndex
-                            val tIdx = state.macroLearnTargetIndex
-                            if (macroIdx != -1 && tIdx != -1) {
-                                nativeLib?.let { nl -> nl.setRouting(trackIndex, -1, 10 + macroIdx, 5, 1.0f, 360) }
-                                val newMacros = state.macros.toMutableList()
+                            val macroIdx = cur.macroLearnMacroIndex
+                            val mTargetIdx = cur.macroLearnTargetIndex
+                            if (macroIdx != -1 && mTargetIdx != -1) {
+                                nativeLib?.let { nl -> nl.setRouting(tIdx, -1, 10 + macroIdx, 5, 1.0f, 360) }
+                                val newMacros = cur.macros.toMutableList()
                                 val currentTargets = newMacros[macroIdx].targets.toMutableList()
-                                if (tIdx < currentTargets.size) {
-                                    currentTargets[tIdx] = currentTargets[tIdx].copy(targetId = 360, targetLabel = "Scrub Pos", enabled = true)
+                                if (mTargetIdx < currentTargets.size) {
+                                    currentTargets[mTargetIdx] = currentTargets[mTargetIdx].copy(targetId = 360, targetLabel = "Scrub Pos", enabled = true)
                                     newMacros[macroIdx] = newMacros[macroIdx].copy(targets = currentTargets)
-                                    onStateChange(state.copy(macros = newMacros, macroLearnActive = false))
+                                    latestOnStateChange(cur.copy(macros = newMacros, macroLearnActive = false))
                                 }
                             }
                             return@awaitEachGesture
@@ -1764,6 +1769,9 @@ fun WavetableParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (
 
 @Composable
 fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib) {
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val latestTrackIndex by rememberUpdatedState(trackIndex)
     val drumColor = getEngineColor(EngineType.ANALOG_DRUM)
     val knobSize = 38.dp
     val hotPink = Color(0xFFFF69B4)
@@ -1795,29 +1803,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -1856,29 +1867,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -1917,29 +1931,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -1984,29 +2001,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -2047,29 +2067,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -2109,29 +2132,32 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isPressed) drumColor.copy(alpha=0.5f) else Color.Transparent)
                     .then(if (state.isSelectingSidechain) Modifier.border(2.dp, hotPink, CircleShape).padding(4.dp) else Modifier)
-                    .pointerInput(state.isSelectingSidechain) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (!state.isSelectingSidechain) {
+                                val tIdx = latestTrackIndex
+                                if (!latestState.isSelectingSidechain) {
                                     try {
                                         isPressed = true
                                         if (note in 0..127) {
-                                            nativeLib.triggerNote(trackIndex, note, 100)
+                                            nativeLib.triggerNote(tIdx, note, 100)
                                         }
                                         awaitRelease()
                                     } finally {
                                         isPressed = false
                                         if (note in 0..127) {
-                                            nativeLib.releaseNote(trackIndex, note)
+                                            nativeLib.releaseNote(tIdx, note)
                                         }
                                     }
                                 }
                             },
                             onTap = {
-                                if (state.isSelectingSidechain) {
-                                    nativeLib.setParameter(0, 585, trackIndex.toFloat())
+                                val cur = latestState
+                                val tIdx = latestTrackIndex
+                                if (cur.isSelectingSidechain) {
+                                    nativeLib.setParameter(0, 585, tIdx.toFloat())
                                     nativeLib.setParameter(0, 586, drumIndex.toFloat())
-                                    onStateChange(state.copy(isSelectingSidechain = false, sidechainSourceTrack = trackIndex, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
+                                    latestOnStateChange(cur.copy(isSelectingSidechain = false, sidechainSourceTrack = tIdx, sidechainSourceDrumIdx = drumIndex, selectedTab = 3))
                                 }
                             }
                         )
@@ -2219,6 +2245,10 @@ fun FmDrumParameters(viewModel: com.groovebox.GrooveboxViewModel, trackIndex: In
 }
 @Composable
 fun FmParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib, onRefresh: () -> Unit) {
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val latestTrackIndex by rememberUpdatedState(trackIndex)
+    val localFocusedSetter = com.groovebox.ui.LocalFocusedSetter.current
     val track = state.tracks[trackIndex]
     var showPresetDrawer by remember { mutableStateOf(false) }
     var showLoadDialog by remember { mutableStateOf(false) }
@@ -2311,20 +2341,24 @@ fun FmParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Grooveb
                                         .pointerInput(importIdx) {
                                             detectTapGestures(
                                                 onTap = {
-                                                    applyImportedFmVoice(voiceMap, trackIndex, nativeLib)
-                                                    val allParams = nativeLib.getAllTrackParameters(trackIndex)
-                                                    val paramMap = if (allParams.isNotEmpty()) allParams.mapIndexed { idx, value -> idx to value }.toMap() else state.tracks[trackIndex].parameters
-                                                    onStateChange(state.copy(tracks = state.tracks.mapIndexed { idx, t -> 
-                                                        if (idx == trackIndex) t.copy(selectedFmPreset = presetId, parameters = paramMap) else t 
+                                                    val cur = latestState
+                                                    val tIdx = latestTrackIndex
+                                                    val liveVoice = cur.importedFmPresets.getOrNull(importIdx) ?: return@detectTapGestures
+                                                    applyImportedFmVoice(liveVoice, tIdx, nativeLib)
+                                                    val allParams = nativeLib.getAllTrackParameters(tIdx)
+                                                    val paramMap = if (allParams.isNotEmpty()) allParams.mapIndexed { idx, value -> idx to value }.toMap() else cur.tracks[tIdx].parameters
+                                                    latestOnStateChange(cur.copy(tracks = cur.tracks.mapIndexed { idx, t -> 
+                                                        if (idx == tIdx) t.copy(selectedFmPreset = 1000 + importIdx, parameters = paramMap) else t 
                                                     }))
                                                     showPresetDrawer = false
                                                 },
                                                 onLongPress = {
-                                                    val updated = state.importedFmPresets.toMutableList().apply { removeAt(importIdx) }
-                                                    onStateChange(state.copy(
-                                                        importedFmPresets = updated,
-                                                        focusedValue = "Deleted: $name"
-                                                    ))
+                                                    val cur = latestState
+                                                    if (importIdx < cur.importedFmPresets.size) {
+                                                        val updated = cur.importedFmPresets.toMutableList().apply { removeAt(importIdx) }
+                                                        localFocusedSetter("Deleted: $name")
+                                                        latestOnStateChange(cur.copy(importedFmPresets = updated))
+                                                    }
                                                 }
                                             )
                                         }
@@ -2590,8 +2624,18 @@ fun GranularParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (G
     // Animation loop for playheads and waveform
     val isRecordingSample = state.isRecordingSample && state.recordingTrackIndex == trackIndex
     
+    val telemetry = com.groovebox.LocalLiveTelemetry.current
+    val isTrackSounding = telemetry != null && (telemetry.trackActiveMask and (1 shl trackIndex)) != 0
+
     LaunchedEffect(trackIndex, state.isRecordingSample) {
         waveform = nativeLib.getWaveform(trackIndex)
+    }
+
+    LaunchedEffect(trackIndex, isRecordingSample, state.isPlaying, isTrackSounding) {
+        if (!isRecordingSample && !state.isPlaying && !isTrackSounding) {
+            playheads = floatArrayOf()
+            return@LaunchedEffect
+        }
         while (true) {
             playheads = nativeLib.getGranularPlayheads(trackIndex)
             if (isRecordingSample) {
@@ -2913,8 +2957,18 @@ fun SamplerParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Gr
     // Poll waveform
     val isRecordingSample = state.isRecordingSample && state.recordingTrackIndex == trackIndex
 
+    val telemetry = com.groovebox.LocalLiveTelemetry.current
+    val isTrackSounding = telemetry != null && (telemetry.trackActiveMask and (1 shl trackIndex)) != 0
+
     LaunchedEffect(trackIndex, track.engineType, isRecordingSample) {
         waveform = nativeLib.getWaveform(trackIndex)
+    }
+
+    LaunchedEffect(trackIndex, track.engineType, isRecordingSample, state.isPlaying, isTrackSounding) {
+        if (!isRecordingSample && !state.isPlaying && !isTrackSounding) {
+            granularPlayheads = null
+            return@LaunchedEffect
+        }
         while(true) {
             if (isRecordingSample) {
                 waveform = nativeLib.getWaveform(trackIndex)
@@ -3084,6 +3138,9 @@ fun SamplerParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Gr
 
 @Composable
 fun MidiParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib) {
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = com.groovebox.ui.LocalFocusedSetter.current
     val track = state.tracks[trackIndex]
     
     Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
@@ -3103,11 +3160,13 @@ fun MidiParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Groov
                     nativeLib = nativeLib,
                     onValueChangeOverride = { v ->
                         val chan = (v * 17.1f).toInt().coerceIn(0, 17)
-                        val newTracks = state.tracks.mapIndexed { i, t ->
+                        val cur = latestState
+                        val newTracks = cur.tracks.mapIndexed { i, t ->
                             if (i == trackIndex) t.copy(midiInChannel = chan) else t
                         }
                         nativeLib.setParameter(trackIndex, 800, chan.toFloat())
-                        onStateChange(state.copy(tracks = newTracks, focusedValue = if (chan == 0) "IN: NONE" else if (chan == 17) "IN: ALL" else "IN: CH $chan"))
+                        localFocusedSetter(if (chan == 0) "IN: NONE" else if (chan == 17) "IN: ALL" else "IN: CH $chan")
+                        latestOnStateChange(cur.copy(tracks = newTracks))
                     },
                     overrideValue = track.midiInChannel.toFloat() / 17f,
                     valueFormatter = { v ->
@@ -3125,16 +3184,18 @@ fun MidiParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Groov
                     onStateChange = { newState ->
                         val newVal = newState.tracks[trackIndex].midiOutChannel
                         nativeLib.setParameter(trackIndex, 801, newVal.toFloat())
-                        onStateChange(newState)
+                        latestOnStateChange(newState)
                     },
                     nativeLib = nativeLib,
                     onValueChangeOverride = { v ->
                         val chan = (v * 15.1f).toInt().coerceIn(0, 15) + 1
-                        val newTracks = state.tracks.mapIndexed { i, t ->
+                        val cur = latestState
+                        val newTracks = cur.tracks.mapIndexed { i, t ->
                             if (i == trackIndex) t.copy(midiOutChannel = chan) else t
                         }
                         nativeLib.setParameter(trackIndex, 801, chan.toFloat())
-                        onStateChange(state.copy(tracks = newTracks, focusedValue = "OUT: CH $chan"))
+                        localFocusedSetter("OUT: CH $chan")
+                        latestOnStateChange(cur.copy(tracks = newTracks))
                     },
                     overrideValue = (track.midiOutChannel - 1).toFloat() / 15f,
                     valueFormatter = { v ->

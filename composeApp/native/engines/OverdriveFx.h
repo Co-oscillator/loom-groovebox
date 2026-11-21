@@ -1,6 +1,7 @@
 #ifndef OVERDRIVE_FX_H
 #define OVERDRIVE_FX_H
 
+#include "../Utils.h"
 #include <algorithm>
 #include <cmath>
 
@@ -21,23 +22,24 @@ public:
     mHpState += 0.15f * (input - mHpState);
     float x = (input - mHpState) * mDrive;
 
-    // 2. Extra Distortion Stage (New)
+    // 2. Extra Distortion Stage
     if (mDist > 0.0f) {
-      // Hard clipping / Folding
       x *= (1.0f + mDist * 5.0f);
-      if (std::abs(x) > 1.0f) {
-        float overflow = std::abs(x) - 1.0f;
-        x = (x > 0 ? 1.0f : -1.0f) - (overflow * 0.5f); // Fold back
+      float absX = std::abs(x);
+      if (absX > 1.0f) {
+        float overflow = absX - 1.0f;
+        x = (x > 0.0f ? 1.0f : -1.0f) - (overflow * 0.5f); // Fold back
       }
     }
 
     // 3. Multi-stage Clipping & Wavefolding for "Texture"
-    float stage1 = (x > 0) ? std::tanh(x) : (x / (1.0f - x)); // Asymmetric
+    float stage1 = (x > 0.0f) ? fast_tanh(x) : (x / (1.0f - x)); // Asymmetric
 
     // Wavefolder component for "grit"
     float grit = 0.0f;
     if (std::abs(stage1) > 0.6f) {
-      grit = std::sin(stage1 * 4.0f) * 0.2f * mDrive * 0.1f;
+      grit = FastSine::get(stage1 * (4.0f / (2.0f * (float)M_PI))) * 0.2f *
+             mDrive * 0.1f;
     }
     float mixed = stage1 + grit;
 
@@ -45,10 +47,9 @@ public:
     float lpAlpha = 0.05f + mTone * 0.6f;
     mLastOutput += lpAlpha * (mixed - mLastOutput);
 
-    // Output Level + Strong Boost for volume parity
+    // Output Level + Strong Boost for volume parity (full wet signal)
     float out = mLastOutput * mLevel * 2.1f * mMix;
-    // RETURNS (WET - INPUT) for Insert Behavior in Parallel Chain
-    return std::tanh(out) - input;
+    return fast_tanh(out);
   }
 
   void processBlock(float *inOut, int numFrames) {

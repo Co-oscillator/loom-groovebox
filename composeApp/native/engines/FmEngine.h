@@ -1213,452 +1213,7 @@ public:
       if (v.pitchEnv < 0.0001f)
         v.pitchEnv = 0.0f;
 
-      float o[6];
-      // DX7 Algorithms 1-32 (0-indexed as 0-31)
-      // Operators numbered 1-6 in DX7 docs, indexed 0-5 here
-      // Op 6 (index 5) receives feedback. Carriers go to output via
-      // mCarrierMask.
-      switch (mAlgorithm) {
-      case 0: // DX7 Alg 1: [6→5→4→3→2→1]
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 1: // DX7 Alg 2: [2→1], 6→5→4→3→(1) — op2 and stack feed op1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample((o[2] + o[3]) * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 2: // DX7 Alg 3: [6→5→4→(1)], [3→2→1]
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] = v.operators[0].nextSample((o[1] + o[4]) * modScale, pitchMod) *
-               opLevels[0];
-        break;
-      case 3: // DX7 Alg 4: [6→5→4→(1)], [3→2→(1)] — both stacks feed 1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample((o[2] + o[4]) * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 4: // DX7 Alg 5: [6→5→(1)], [4→3→(1)], [2→1] — paired stacks
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 5: // DX7 Alg 6: [6→5→(1)], [4→3], [2→1] — 3 pairs, 3 carriers
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[3] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 6: // DX7 Alg 7: [6→5→4→3], [2→1] — carrier 1,3
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[3] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 7: // DX7 Alg 8: [6→5→4→3], [2→1] — 3 has feedback from 6, carrier
-              // 1,3
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[3] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 8: // DX7 Alg 9: [6→5→4→3], [2→1] — carrier 1,3 (op2 has vibrato-like
-              // routing)
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 9: // DX7 Alg 10: [3→2→1], [6→5→4] — carrier 1,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 10: // DX7 Alg 11: [6→5→4], [3→2→1] — carrier 1,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 11: // DX7 Alg 12: [4→3→2→1], [6→5] — carrier 1,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 12: // DX7 Alg 13: [4→3→2→1], [6→5] — carrier 1,5 (variant)
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 13: // DX7 Alg 14: [6→5→4→3→(1)], [2→1] — 5 feeds into 1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] = v.operators[0].nextSample((o[1] + o[2]) * modScale, pitchMod) *
-               opLevels[0];
-        break;
-      case 14: // DX7 Alg 15: [6→5→4→3→2→1] with branch — carrier 1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] = v.operators[0].nextSample((o[1] + o[2]) * modScale, pitchMod) *
-               opLevels[0];
-        break;
-      case 15: // DX7 Alg 16: [6→5→4→3→2→1] + 5→(1) — multi-mod carrier 1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] = v.operators[0].nextSample((o[1] + o[4]) * modScale, pitchMod) *
-               opLevels[0];
-        break;
-      case 16: // DX7 Alg 17: [6→5→4→3→(1)], [2→1] — 3+2 both mod 1
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] = v.operators[0].nextSample((o[1] + o[3]) * modScale, pitchMod) *
-               opLevels[0];
-        break;
-      case 17: // DX7 Alg 18: [6→5→4→3], [3→2], [2→1] — chain with branch at 3
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] = v.operators[3].nextSample(o[4] * modScale, pitchMod) *
-               velModScale * opLevels[3];
-        o[2] = v.operators[2].nextSample(o[3] * modScale, pitchMod) *
-               velModScale * opLevels[2];
-        o[1] =
-            v.operators[1].nextSample(o[2] * modScale, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      case 18: // DX7 Alg 19: [6→5→(4,3,2)], carrier 2,3,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[5] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[5] * modScale, pitchMod) * opLevels[2];
-        o[1] =
-            v.operators[1].nextSample(o[4] * modScale, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      case 19: // DX7 Alg 20: [3→2→1], [6→(4,5)] — carrier 1,4,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[5] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 20: // DX7 Alg 21: [6→(5,4,3)], [2→1] — carrier 1,3,4,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[5] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[5] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 21: // DX7 Alg 22: [6→(5,4,3,2,1)] — all modulated by 6, 5 carriers
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[5] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[5] * modScale, pitchMod) * opLevels[2];
-        o[1] =
-            v.operators[1].nextSample(o[5] * modScale, pitchMod) * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[5] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 22: // DX7 Alg 23: [6→(5,4)], [3→2→1] — carrier 1,4,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[5] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 23: // DX7 Alg 24: [6→5→(4,3)], carrier 1,3,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[4] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 24: // DX7 Alg 25: [6→5→(4,3,2)], carrier 1,2,3,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[4] * modScale, pitchMod) * opLevels[2];
-        o[1] =
-            v.operators[1].nextSample(o[4] * modScale, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      case 25: // DX7 Alg 26: [6→5→(4,3)], [2→1] — carrier 1,3,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[4] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 26: // DX7 Alg 27: [3→2→1], [6→5→4] — carrier 1,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] = v.operators[1].nextSample(o[2] * modScale, pitchMod) *
-               velModScale * opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 27: // DX7 Alg 28: [6→5→4], [3→2], [1] — carrier 1,2,4
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] = v.operators[4].nextSample(o[5] * modScale, pitchMod) *
-               velModScale * opLevels[4];
-        o[3] =
-            v.operators[3].nextSample(o[4] * modScale, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[2];
-        o[1] =
-            v.operators[1].nextSample(o[2] * modScale, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      case 28: // DX7 Alg 29: [6→5], [4→3], [2→1] — 3 pairs, carrier 1,3,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[3] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[1];
-        o[0] =
-            v.operators[0].nextSample(o[1] * modScale, pitchMod) * opLevels[0];
-        break;
-      case 29: // DX7 Alg 30: [6→5], [4→3], [2], [1] — carrier 1,2,3,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * velModScale *
-               opLevels[3];
-        o[2] =
-            v.operators[2].nextSample(o[3] * modScale, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      case 30: // DX7 Alg 31: [6→5], [4], [3], [2], [1] — carrier 1,2,3,4,5
-        o[5] = v.operators[5].nextSample(fbIn, pitchMod) * velModScale *
-               opLevels[5];
-        o[4] =
-            v.operators[4].nextSample(o[5] * modScale, pitchMod) * opLevels[4];
-        o[3] = v.operators[3].nextSample(0.0f, pitchMod) * opLevels[3];
-        o[2] = v.operators[2].nextSample(0.0f, pitchMod) * opLevels[2];
-        o[1] = v.operators[1].nextSample(0.0f, pitchMod) * opLevels[1];
-        o[0] = v.operators[0].nextSample(0.0f, pitchMod) * opLevels[0];
-        break;
-      default: // DX7 Alg 32: All parallel, all carriers (additive synthesis)
-        for (int i = 0; i < 6; ++i)
-          o[i] = v.operators[i].nextSample(i == 5 ? fbIn : 0.0f, pitchMod) *
-                 opLevels[i];
-        break;
-      }
-
-      float out = 0.0f;
-      for (int i = 0; i < 6; ++i)
-        if (mCarrierMask & (1 << i))
-          out += o[i];
-
-      v.op5FeedbackHistory = v.lastOp5Out;
-      v.lastOp5Out = o[5];
+      float out = evalAlgorithm(v, fbIn, modScale, velModScale, pitchMod, opLevels);
 
       float cutoffNormalized = std::max(0.001f, std::min(0.999f, vCutoff));
       if (v.controlCounter++ % 32 == 0) {
@@ -1676,76 +1231,141 @@ public:
     return mixedOutput;
   }
 
-  // v3.2.5: Brutally Optimized Block Rendering with Algorithm Hoisting
+  // v4.0: Voice-outer block rendering across all 32 DX7 algorithms + silent-op skip
   void render(float *outL, float *outR, int numFrames) {
-    if (!isActive()) return;
+    if (!isActive() || numFrames <= 0)
+      return;
 
-    if (mAlgorithm == 0) {
-        // Optimized path for Alg 1 (Serial)
-        int activeIndices[16];
-        int activeCount = 0;
-        for (int i = 0; i < 16; ++i) if (mVoices[i].active) activeIndices[activeCount++] = i;
-        
-        const float activeMixScale = (activeCount > 1) ? 0.7f : 1.0f;
-        const float headroom = 0.7f;
-        const float velModScaleBase = 0.6f;
+    int activeIndices[16];
+    int activeCount = 0;
+    for (int i = 0; i < 16; ++i) {
+      if (mVoices[i].active)
+        activeIndices[activeCount++] = i;
+    }
+    if (activeCount == 0)
+      return;
 
-        for (int v_idx = 0; v_idx < activeCount; ++v_idx) {
-            Voice &v = mVoices[activeIndices[v_idx]];
-            
-            // Hoist per-block updates
-            if (mGlide > 0.001f) {
-                float glideAlpha = (float)numFrames / (mGlide * mSampleRate * 0.5f + numFrames);
-                v.frequency += (v.targetFrequency - v.frequency) * glideAlpha;
-            } else v.frequency = v.targetFrequency;
+    const float activeMixScale = (activeCount > 1) ? 0.7f : 1.0f;
+    const float headroom = 0.7f;
+    const float velModScaleBase = 0.6f;
 
-            float voiceBend = mPitchBend + (v.mod.active ? v.mod.x * mModRouting.xRange : 0.0f);
-            float bendFactor = powf(2.0f, voiceBend / 12.0f);
-            for (int i = 0; i < 6; ++i) v.operators[i].setFrequency(v.frequency * bendFactor, mOpRatios[i], mSampleRate);
+    for (int v_idx = 0; v_idx < activeCount; ++v_idx) {
+      Voice &v = mVoices[activeIndices[v_idx]];
 
-            float vBrightness, vFeedback, vFeedbackDrive, vCutoff, vResonance;
-            float opLevels[6];
-            voiceModValues(v, vBrightness, vFeedback, vFeedbackDrive, vCutoff,
-                           vResonance, opLevels);
-            const float modScale = vBrightness;
-            
-            float velModScale = 1.0f - (velModScaleBase * (1.0f - v.amplitude));
-            float cutoffNormalized = std::max(0.001f, std::min(0.999f, vCutoff));
-            v.svf.setParams(20.0f * powf(900.0f, cutoffNormalized), 0.7f + vResonance * 4.0f, mSampleRate);
+      // Hoist per-block updates outside the sample loop for all algorithms
+      if (mGlide > 0.001f) {
+        float glideAlpha =
+            (float)numFrames / (mGlide * mSampleRate * 0.5f + numFrames);
+        v.frequency += (v.targetFrequency - v.frequency) * glideAlpha;
+      } else {
+        v.frequency = v.targetFrequency;
+      }
 
-            for (int f = 0; f < numFrames; ++f) {
-                float mEnv = v.masterEnv.nextValue();
-                if (mEnv < 0.0001f && !v.masterEnv.isActive()) { v.active = false; break; }
-                
-                float fbIn = fast_tanh((v.op5FeedbackHistory + v.lastOp5Out) * 0.5f * (1.0f + vFeedbackDrive * 3.0f)) * vFeedback;
-                float pitchMod = 1.0f + (v.pitchEnv * mPitchSweepAmount);
-                v.pitchEnv *= (1.0f - v.pitchEnvDecay);
+      float voiceBend =
+          mPitchBend + (v.mod.active ? v.mod.x * mModRouting.xRange : 0.0f);
+      float bendFactor = powf(2.0f, voiceBend / 12.0f);
+      float tunedFreq = v.frequency * bendFactor;
+      for (int i = 0; i < 6; ++i) {
+        v.operators[i].setFrequency(tunedFreq, mOpRatios[i], mSampleRate);
+      }
 
-                float o5 = v.operators[5].nextSample(fbIn, pitchMod) * velModScale * opLevels[5];
-                float o4 = v.operators[4].nextSample(o5 * modScale, pitchMod) * velModScale * opLevels[4];
-                float o3 = v.operators[3].nextSample(o4 * modScale, pitchMod) * velModScale * opLevels[3];
-                float o2 = v.operators[2].nextSample(o3 * modScale, pitchMod) * velModScale * opLevels[2];
-                float o1 = v.operators[1].nextSample(o2 * modScale, pitchMod) * velModScale * opLevels[1];
-                float o0 = v.operators[0].nextSample(o1 * modScale, pitchMod) * opLevels[0];
-                
-                float out = 0.0f;
-                if (mCarrierMask & 1) out += o0; if (mCarrierMask & 2) out += o1;
-                if (mCarrierMask & 4) out += o2; if (mCarrierMask & 8) out += o3;
-                if (mCarrierMask & 16) out += o4; if (mCarrierMask & 32) out += o5;
+      float vBrightness, vFeedback, vFeedbackDrive, vCutoff, vResonance;
+      float opLevels[6];
+      voiceModValues(v, vBrightness, vFeedback, vFeedbackDrive, vCutoff,
+                     vResonance, opLevels);
+      const float modScale = vBrightness;
+      const float fbDriveScale = 1.0f + vFeedbackDrive * 3.0f;
+      const float velModScale = 1.0f - (velModScaleBase * (1.0f - v.amplitude));
+      float cutoffNormalized = std::max(0.001f, std::min(0.999f, vCutoff));
+      v.svf.setParams(20.0f * powf(900.0f, cutoffNormalized),
+                      0.7f + vResonance * 4.0f, mSampleRate);
 
-                v.op5FeedbackHistory = v.lastOp5Out; v.lastOp5Out = o5;
-                float s = fast_tanh(v.svf.process(out * v.amplitude * mEnv * headroom, (TSvf::Type)mFilterMode)) * activeMixScale;
-                outL[f] += s; outR[f] += s;
-                v.controlCounter++;
-            }
+      auto renderVoice = [&](auto &&calcOut) {
+        for (int f = 0; f < numFrames; ++f) {
+          float mEnv = v.masterEnv.nextValue();
+          if (mEnv < 0.0001f && !v.masterEnv.isActive()) {
+            v.active = false;
+            break;
+          }
+
+          float fbIn =
+              fast_tanh((v.op5FeedbackHistory + v.lastOp5Out) * 0.5f *
+                        fbDriveScale) *
+              vFeedback;
+          float pitchMod = 1.0f + (v.pitchEnv * mPitchSweepAmount);
+          v.pitchEnv *= (1.0f - v.pitchEnvDecay);
+          if (v.pitchEnv < 0.0001f)
+            v.pitchEnv = 0.0f;
+
+          float out = calcOut(fbIn, pitchMod);
+          float s = fast_tanh(v.svf.process(out * v.amplitude * mEnv * headroom,
+                                            (TSvf::Type)mFilterMode)) *
+                    activeMixScale;
+          outL[f] += s;
+          outR[f] += s;
+          v.controlCounter++;
         }
-    } else {
-        // Fallback to scalar rendering for other algorithms
-        for (int i = 0; i < numFrames; ++i) {
-            float s = render();
-            outL[i] += s;
-            outR[i] += s;
-        }
+      };
+
+      if (mAlgorithm == 0) {
+        const bool active0 = opLevels[0] > 1e-5f;
+        const bool active1 = opLevels[1] > 1e-5f;
+        const bool active2 = opLevels[2] > 1e-5f;
+        const bool active3 = opLevels[3] > 1e-5f;
+        const bool active4 = opLevels[4] > 1e-5f;
+        const bool active5 = opLevels[5] > 1e-5f;
+        const float lv0 = opLevels[0];
+        const float lv1 = velModScale * opLevels[1];
+        const float lv2 = velModScale * opLevels[2];
+        const float lv3 = velModScale * opLevels[3];
+        const float lv4 = velModScale * opLevels[4];
+        const float lv5 = velModScale * opLevels[5];
+        renderVoice([&](float fbIn, float pitchMod) -> float {
+          float o5 = active5 ? v.operators[5].nextSample(fbIn, pitchMod) * lv5
+                             : 0.0f;
+          float o4 = active4
+                         ? v.operators[4].nextSample(o5 * modScale, pitchMod) *
+                               lv4
+                         : 0.0f;
+          float o3 = active3
+                         ? v.operators[3].nextSample(o4 * modScale, pitchMod) *
+                               lv3
+                         : 0.0f;
+          float o2 = active2
+                         ? v.operators[2].nextSample(o3 * modScale, pitchMod) *
+                               lv2
+                         : 0.0f;
+          float o1 = active1
+                         ? v.operators[1].nextSample(o2 * modScale, pitchMod) *
+                               lv1
+                         : 0.0f;
+          float o0 = active0
+                         ? v.operators[0].nextSample(o1 * modScale, pitchMod) *
+                               lv0
+                         : 0.0f;
+          float out = 0.0f;
+          if (mCarrierMask & 1)
+            out += o0;
+          if (mCarrierMask & 2)
+            out += o1;
+          if (mCarrierMask & 4)
+            out += o2;
+          if (mCarrierMask & 8)
+            out += o3;
+          if (mCarrierMask & 16)
+            out += o4;
+          if (mCarrierMask & 32)
+            out += o5;
+          v.op5FeedbackHistory = v.lastOp5Out;
+          v.lastOp5Out = o5;
+          return out;
+        });
+      } else {
+        renderVoice([&](float fbIn, float pitchMod) -> float {
+          return evalAlgorithm(v, fbIn, modScale, velModScale, pitchMod,
+                               opLevels);
+        });
+      }
     }
   }
 
@@ -1767,6 +1387,232 @@ public:
   }
 
 private:
+  inline float evalAlgorithm(Voice &v, float fbIn, float modScale,
+                             float velModScale, float pitchMod,
+                             const float opLevels[6]) const {
+    auto evalOp = [&](int idx, float mod, float vScale) -> float {
+      if (opLevels[idx] <= 1e-5f)
+        return 0.0f;
+      return v.operators[idx].nextSample(mod, pitchMod) * vScale * opLevels[idx];
+    };
+
+    float o[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    switch (mAlgorithm) {
+    case 0: // DX7 Alg 1: [6->5->4->3->2->1]
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 1: // DX7 Alg 2
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, (o[2] + o[3]) * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 2: // DX7 Alg 3
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, (o[1] + o[4]) * modScale, 1.0f);
+      break;
+    case 3: // DX7 Alg 4
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, (o[2] + o[4]) * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 4: // DX7 Alg 5
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 5: // DX7 Alg 6
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 6: // DX7 Alg 7
+    case 7: // DX7 Alg 8
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 8: // DX7 Alg 9
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 9:  // DX7 Alg 10
+    case 10: // DX7 Alg 11
+    case 26: // DX7 Alg 27
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, 1.0f);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 11: // DX7 Alg 12
+    case 12: // DX7 Alg 13
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 13: // DX7 Alg 14
+    case 14: // DX7 Alg 15
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, (o[1] + o[2]) * modScale, 1.0f);
+      break;
+    case 15: // DX7 Alg 16
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, (o[1] + o[4]) * modScale, 1.0f);
+      break;
+    case 16: // DX7 Alg 17
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, (o[1] + o[3]) * modScale, 1.0f);
+      break;
+    case 17: // DX7 Alg 18
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    case 18: // DX7 Alg 19
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[5] * modScale, 1.0f);
+      o[2] = evalOp(2, o[5] * modScale, 1.0f);
+      o[1] = evalOp(1, o[4] * modScale, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    case 19: // DX7 Alg 20
+    case 22: // DX7 Alg 23
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, o[5] * modScale, 1.0f);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 20: // DX7 Alg 21
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, o[5] * modScale, 1.0f);
+      o[2] = evalOp(2, o[5] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 21: // DX7 Alg 22
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, o[5] * modScale, 1.0f);
+      o[2] = evalOp(2, o[5] * modScale, 1.0f);
+      o[1] = evalOp(1, o[5] * modScale, 1.0f);
+      o[0] = evalOp(0, o[5] * modScale, 1.0f);
+      break;
+    case 23: // DX7 Alg 24
+    case 25: // DX7 Alg 26
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, 1.0f);
+      o[2] = evalOp(2, o[4] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 24: // DX7 Alg 25
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, 1.0f);
+      o[2] = evalOp(2, o[4] * modScale, 1.0f);
+      o[1] = evalOp(1, o[4] * modScale, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    case 27: // DX7 Alg 28
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, velModScale);
+      o[3] = evalOp(3, o[4] * modScale, 1.0f);
+      o[2] = evalOp(2, 0.0f, velModScale);
+      o[1] = evalOp(1, o[2] * modScale, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    case 28: // DX7 Alg 29
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, velModScale);
+      o[0] = evalOp(0, o[1] * modScale, 1.0f);
+      break;
+    case 29: // DX7 Alg 30
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, 0.0f, velModScale);
+      o[2] = evalOp(2, o[3] * modScale, 1.0f);
+      o[1] = evalOp(1, 0.0f, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    case 30: // DX7 Alg 31
+      o[5] = evalOp(5, fbIn, velModScale);
+      o[4] = evalOp(4, o[5] * modScale, 1.0f);
+      o[3] = evalOp(3, 0.0f, 1.0f);
+      o[2] = evalOp(2, 0.0f, 1.0f);
+      o[1] = evalOp(1, 0.0f, 1.0f);
+      o[0] = evalOp(0, 0.0f, 1.0f);
+      break;
+    default: // DX7 Alg 32
+      for (int i = 0; i < 6; ++i)
+        o[i] = evalOp(i, i == 5 ? fbIn : 0.0f, 1.0f);
+      break;
+    }
+
+    float out = 0.0f;
+    for (int i = 0; i < 6; ++i)
+      if (mCarrierMask & (1 << i))
+        out += o[i];
+
+    v.op5FeedbackHistory = v.lastOp5Out;
+    v.lastOp5Out = o[5];
+    return out;
+  }
+
   void voiceModValues(const Voice &v, float &brightness, float &feedback,
                       float &feedbackDrive, float &cutoff, float &resonance,
                       float opLevels[6]) const {

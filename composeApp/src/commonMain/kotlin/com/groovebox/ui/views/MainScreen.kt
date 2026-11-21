@@ -7,6 +7,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import com.groovebox.ui.components.PointerVisualizerOverlay
 import com.groovebox.GrooveboxViewModel
+import com.groovebox.LiveTelemetry
+import com.groovebox.LocalLiveTelemetry
 import com.groovebox.NativeLib
 import com.groovebox.midi.EmpledManager
 import com.groovebox.midi.MidiManager
@@ -68,7 +70,8 @@ fun MainScreen(
         CompositionLocalProvider(
             LocalPlatformInfo provides platformInfo,
             LocalFocusedValue provides null,
-            LocalFocusedSetter provides { newValue -> viewModel.onStateChange(viewModel.state.copy(focusedValue = newValue)) },
+            LocalFocusedSetter provides viewModel::setFocusedValue,
+            LocalLiveTelemetry provides viewModel.telemetry,
             LocalControlSurfaceController provides viewModel.controlSurface
         ) {
             // UI Sync Loop (30fps polling)
@@ -157,48 +160,11 @@ fun MainScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Focused Parameter Value
-                                Text(
-                                    text = state.focusedValue ?: "",
-                                    color = Color.Cyan,
-                                    fontSize = 11.sp,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                
+                                FocusedValueReadout(viewModel.telemetry)
+
                                 // CPU Monitor
                                 if (state.showCpuMonitor) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "CPU",
-                                            color = Color.Gray,
-                                            fontSize = 9.sp,
-                                            modifier = Modifier.padding(end = 4.dp)
-                                        )
-                                        val cpuPerc = (state.cpuLoad * 100).coerceIn(0f, 100f)
-                                        Box(
-                                            modifier = Modifier
-                                                .width(40.dp)
-                                                .height(4.dp)
-                                                .background(Color.DarkGray, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(cpuPerc / 100f)
-                                                    .fillMaxHeight()
-                                                    .background(
-                                                        if (cpuPerc > 80f) Color.Red else if (cpuPerc > 50f) Color.Yellow else Color.Green,
-                                                        androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
-                                                    )
-                                            )
-                                        }
-                                        Text(
-                                            text = "${cpuPerc.toInt()}%",
-                                            color = if (cpuPerc > 80f) Color.Red else Color.White,
-                                            fontSize = 9.sp,
-                                            modifier = Modifier.padding(start = 4.dp)
-                                        )
-                                    }
+                                    CpuMonitorBar(viewModel.telemetry)
                                 }
                             }
                         }
@@ -483,5 +449,51 @@ fun TransportControls(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Na
             
             Text("ORDER", style = MaterialTheme.typography.labelSmall, color = Color.Gray, fontSize = 8.sp)
         }
+    }
+}
+
+@Composable
+private fun FocusedValueReadout(telemetry: LiveTelemetry) {
+    Text(
+        text = telemetry.focusedValue ?: "",
+        color = Color.Cyan,
+        fontSize = 11.sp,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        style = MaterialTheme.typography.labelSmall
+    )
+}
+
+@Composable
+private fun CpuMonitorBar(telemetry: LiveTelemetry) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "CPU",
+            color = Color.Gray,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(end = 4.dp)
+        )
+        val cpuPerc = (telemetry.cpuLoad * 100).coerceIn(0f, 100f)
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(4.dp)
+                .background(Color.DarkGray, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(cpuPerc / 100f)
+                    .fillMaxHeight()
+                    .background(
+                        if (cpuPerc > 80f) Color.Red else if (cpuPerc > 50f) Color.Yellow else Color.Green,
+                        androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
+                    )
+            )
+        }
+        Text(
+            text = "${cpuPerc.toInt()}%",
+            color = if (cpuPerc > 80f) Color.Red else Color.White,
+            fontSize = 9.sp,
+            modifier = Modifier.padding(start = 4.dp)
+        )
     }
 }

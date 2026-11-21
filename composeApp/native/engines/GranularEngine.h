@@ -429,11 +429,13 @@ public:
     else if (id == 355)
       setGlide(value);
 
-    // Apply to live voices
-    for (auto &v : mVoices) {
-      if (v.active)
-        v.envelope.setParameters(mMainAttack, mMainDecay, mMainSustain,
-                                 mMainRelease);
+    // Apply to live voices only when ADSR params changed
+    if (id >= 425 && id <= 428) {
+      for (auto &v : mVoices) {
+        if (v.active)
+          v.envelope.setParameters(mMainAttack, mMainDecay, mMainSustain,
+                                   mMainRelease);
+      }
     }
   }
 
@@ -467,7 +469,7 @@ public:
     size_t srcSize = source.size();
 
     // 1. Block-level constants — computed once per render call
-    float grainDuration = (mGrainSize * 48000.0f * 2.0f) + 100.0f;
+    float grainDuration = (mGrainSize * mSampleRate * 2.0f) + 100.0f;
     float overlap = 0.1f + (mDensity * 4.0f);
     float spawnInterval = std::max(1.0f, grainDuration / overlap);
     float glideTimeSamples = mGlide * mSampleRate * 0.5f;
@@ -477,7 +479,7 @@ public:
     Grain* activeGrains[100];
     int numActiveGrains = 0;
     for (auto &g : mGrains) {
-        if (g.isActive) activeGrains[numActiveGrains++] = &g;
+        if (g.isActive && numActiveGrains < 100) activeGrains[numActiveGrains++] = &g;
     }
 
     // 3. sqrtf/gain — once per block (was: once per 16 samples = 3000x/sec per track)
@@ -498,7 +500,7 @@ public:
             while (mLFOS[i].phase >= 1.0f) mLFOS[i].phase -= 1.0f;
             float val = 0.0f;
             float p = mLFOS[i].phase;
-            if (mLFOS[i].shape < 1.0f) val = sinf(p * 2.0f * M_PI);
+            if (mLFOS[i].shape < 1.0f) val = FastSine::get(p);
             else if (mLFOS[i].shape < 2.0f) val = p < 0.5f ? p * 4.0f - 1.0f : 3.0f - p * 4.0f;
             else if (mLFOS[i].shape < 3.0f) val = p * 2.0f - 1.0f;
             else val = p < 0.5f ? 1.0f : -1.0f;
@@ -528,10 +530,15 @@ public:
         for (int i = 0; i < 16; ++i) {
             voiceGainCache[i] = 0.0f;
             if (mVoices[i].active) {
-                float envVal = mVoices[i].envelope.nextValue();
-                if (envVal < 0.0001f && !mVoices[i].envelope.isActive()) {
-                    mVoices[i].active = false;
-                } else {
+                float envVal = 0.0f;
+                for (int k = 0; k < chunkSize; ++k) {
+                    envVal = mVoices[i].envelope.nextValue();
+                    if (envVal < 0.0001f && !mVoices[i].envelope.isActive()) {
+                        mVoices[i].active = false;
+                        break;
+                    }
+                }
+                if (mVoices[i].active) {
                     voiceGainCache[i] = envVal * mVoices[i].amplitude;
                 }
             }

@@ -10,7 +10,31 @@ actual object PersistenceManager {
     private var context: Context? = null
 
     fun setContext(c: Context) {
-        context = c
+        context = c.applicationContext
+    }
+
+    private fun sanitizeFileName(name: String, requiredExt: String? = null): String {
+        val base = File(name).name.replace("..", "_").trim()
+        val safe = if (base.isEmpty() || base == ".") "untitled" else base
+        return if (requiredExt != null && !safe.endsWith(requiredExt)) "$safe$requiredExt" else safe
+    }
+
+    private inline fun atomicWrite(dest: File, write: (OutputStream) -> Unit) {
+        val parent = dest.parentFile ?: throw IOException("No parent directory for ${dest.path}")
+        if (!parent.exists()) parent.mkdirs()
+        val tmp = File(parent, "${dest.name}.tmp")
+        FileOutputStream(tmp).use { fos ->
+            write(fos)
+            fos.flush()
+            try { fos.fd.sync() } catch (_: SyncFailedException) {}
+        }
+        if (!tmp.renameTo(dest)) {
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.delete()
+                throw IOException("Failed to rename ${tmp.path} to ${dest.path}")
+            }
+        }
     }
 
     private fun getContextOrThrow(): Context = context ?: throw IllegalStateException("Context not set for PersistenceManager")
@@ -30,15 +54,15 @@ actual object PersistenceManager {
 
     actual fun saveProject(state: GrooveboxState, fileName: String) {
         try {
-            val name = if (fileName.endsWith(".gbx")) fileName else "$fileName.gbx"
-            val file = File(getProjectsDir(), name)
-            ObjectOutputStream(FileOutputStream(file)).use { it.writeObject(state) }
+            val file = File(getProjectsDir(), sanitizeFileName(fileName, ".gbx"))
+            atomicWrite(file) { out -> ObjectOutputStream(out).use { it.writeObject(state) } }
         } catch (e: Exception) { e.printStackTrace() }
     }
 
     actual fun loadProject(fileName: String): GrooveboxState? {
         try {
-            val file = File(getProjectsDir(), fileName)
+            val safeName = sanitizeFileName(fileName, ".gbx")
+            val file = File(getProjectsDir(), safeName)
             if (!file.exists()) return null
             ObjectInputStream(FileInputStream(file)).use {
                 return it.readObject() as? GrooveboxState
@@ -49,13 +73,15 @@ actual object PersistenceManager {
 
     actual fun listProjects(): List<String> = getProjectsDir().listFiles { _, name -> name.endsWith(".gbx") }?.map { it.name } ?: emptyList()
 
-    actual fun deleteProject(fileName: String): Boolean = File(getProjectsDir(), fileName).let { if (it.exists()) it.delete() else false }
+    actual fun deleteProject(fileName: String): Boolean =
+        File(getProjectsDir(), sanitizeFileName(fileName)).let { if (it.exists()) it.delete() else false }
 
     actual fun copyProject(fileName: String): Boolean {
         try {
-            val source = File(getProjectsDir(), fileName)
+            val safeName = sanitizeFileName(fileName)
+            val source = File(getProjectsDir(), safeName)
             if (!source.exists()) return false
-            val destName = fileName.removeSuffix(".gbx") + "_copy.gbx"
+            val destName = safeName.removeSuffix(".gbx") + "_copy.gbx"
             val dest = File(getProjectsDir(), destName)
             source.copyTo(dest, overwrite = true)
             return true
@@ -70,15 +96,15 @@ actual object PersistenceManager {
         try {
             val engineDir = File(File(getLoomFolder(), "Presets"), trackState.engineType.name)
             if (!engineDir.exists()) engineDir.mkdirs()
-            val file = File(engineDir, if (name.endsWith(".gbp")) name else "$name.gbp")
-            ObjectOutputStream(FileOutputStream(file)).use { it.writeObject(trackState) }
+            val file = File(engineDir, sanitizeFileName(name, ".gbp"))
+            atomicWrite(file) { out -> ObjectOutputStream(out).use { it.writeObject(trackState) } }
         } catch (e: Exception) { e.printStackTrace() }
     }
 
     actual fun loadTrackPreset(engineType: EngineType, name: String): TrackState? {
         try {
             val engineDir = File(File(getLoomFolder(), "Presets"), engineType.name)
-            val file = File(engineDir, if (name.endsWith(".gbp")) name else "$name.gbp")
+            val file = File(engineDir, sanitizeFileName(name, ".gbp"))
             if (!file.exists()) return null
             ObjectInputStream(FileInputStream(file)).use { return it.readObject() as? TrackState }
         } catch (e: Exception) { }
@@ -94,8 +120,8 @@ actual object PersistenceManager {
         try {
             val seqDir = File(getLoomFolder(), "Sequences")
             if (!seqDir.exists()) seqDir.mkdirs()
-            val file = File(seqDir, if (name.endsWith(".gbs")) name else "$name.gbs")
-            ObjectOutputStream(FileOutputStream(file)).use { it.writeObject(trackState) }
+            val file = File(seqDir, sanitizeFileName(name, ".gbs"))
+            atomicWrite(file) { out -> ObjectOutputStream(out).use { it.writeObject(trackState) } }
         } catch (e: Exception) { e.printStackTrace() }
     }
 
@@ -110,7 +136,7 @@ actual object PersistenceManager {
     actual fun loadSequence(targetTrack: TrackState, name: String): TrackState? {
         try {
             val seqDir = File(getLoomFolder(), "Sequences")
-            val file = File(seqDir, if (name.endsWith(".gbs")) name else "$name.gbs")
+            val file = File(seqDir, sanitizeFileName(name, ".gbs"))
             if (!file.exists()) return null
             ObjectInputStream(FileInputStream(file)).use {
                 val sourceTrack = it.readObject() as? TrackState ?: return null
@@ -160,7 +186,7 @@ actual object PersistenceManager {
 
     actual fun saveMidiSettings(settings: com.groovebox.midi.MidiSettings) {
         try {
-            ObjectOutputStream(FileOutputStream(getMidiSettingsFile())).use { it.writeObject(settings) }
+            atomicWrite(getMidiSettingsFile()) { out -> ObjectOutputStream(out).use { it.writeObject(settings) } }
         } catch (e: Exception) { e.printStackTrace() }
     }
 

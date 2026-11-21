@@ -4,6 +4,7 @@
 #include "../Utils.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 class PhaserFx {
@@ -25,18 +26,26 @@ public:
       mStageZ[i] = 0.0f;
     mLastOutput = 0.0f;
     mPhase = 0.0f;
+    mControlCounter = 0;
   }
 
   float processSample(float input, float sampleRate) {
-    mPhase += (2.0f * M_PI * mRate) / sampleRate;
-    if (mPhase > 2.0f * M_PI)
-      mPhase -= 2.0f * M_PI;
+    if (!std::isfinite(input))
+      input = 0.0f;
 
-    float lfo = (sinf(mPhase) + 1.0f) * 0.5f; // 0.0 to 1.0
-    float freq = 200.0f + lfo * mDepth * 4000.0f;
-    float alpha = tanf(M_PI * freq / sampleRate);
-    float a1 = (alpha - 1.0f) / (alpha + 1.0f);
+    mPhase += mRate / sampleRate;
+    if (mPhase >= 1.0f)
+      mPhase -= floorf(mPhase);
 
+    if ((mControlCounter++ & 15u) == 0u || sampleRate != mLastSampleRate) {
+      mLastSampleRate = sampleRate;
+      float lfo = (FastSine::get(mPhase) + 1.0f) * 0.5f; // 0.0 to 1.0
+      float freq = 200.0f + lfo * mDepth * 4000.0f;
+      float alpha = tanf((float)M_PI * freq / sampleRate);
+      mCachedA1 = (alpha - 1.0f) / (alpha + 1.0f);
+    }
+
+    float a1 = mCachedA1;
     float x = input + mFeedback * mLastOutput;
 
     for (int i = 0; i < 4; ++i) {
@@ -49,6 +58,10 @@ public:
     if (std::abs(x) < 1.0e-15f)
       x = 0.0f;
     float sat = fast_tanh(x);
+    if (!std::isfinite(sat)) {
+      clear();
+      sat = 0.0f;
+    }
     mLastOutput = sat;
     return input * (1.0f - mMix) + sat * mMix; // Correct Dry/Wet Mix
   }
@@ -71,6 +84,9 @@ private:
   float mDepth = 0.5f;
   float mFeedback = 0.5f;
   float mMix = 1.0f;
+  float mCachedA1 = -0.9f;
+  float mLastSampleRate = 0.0f;
+  uint32_t mControlCounter = 0;
 };
 
 #endif // PHASER_FX_H

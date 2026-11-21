@@ -341,9 +341,14 @@ fun MacroUnit(
                                                 if (tIdx == grooveboxState.selectedTrackIndex) t.copy(padModTargetId = 2000 + index)
                                                 else t
                                             }
-                                            onStateChange(grooveboxState.copy(tracks = newTracks))
+                                            val updatedMacro = macroState.copy(sourceLabel = label, sourceType = type, sourceIndex = srcIdx)
+                                            val newMacros = grooveboxState.macros.toMutableList()
+                                            newMacros[index] = updatedMacro
+                                            onStateChange(grooveboxState.copy(tracks = newTracks, macros = newMacros))
+                                            nativeLib.setMacroSource(index, type, srcIdx, grooveboxState.selectedTrackIndex)
+                                        } else {
+                                            onUpdate(macroState.copy(sourceLabel = label, sourceType = type, sourceIndex = srcIdx))
                                         }
-                                        onUpdate(macroState.copy(sourceLabel = label, sourceType = type, sourceIndex = srcIdx))
                                     }
                                 }
                             )

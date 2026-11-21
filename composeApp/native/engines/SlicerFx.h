@@ -39,6 +39,18 @@ public:
     return input * activeGain;
   }
 
+  void processBlock(float *inOut, int numFrames, double startSampleCount,
+                    double samplesPerStep) {
+    if (samplesPerStep <= 0.0 || numFrames <= 0)
+      return;
+    applySliceBlock(inOut, numFrames, mRate1, mActive1, startSampleCount,
+                    samplesPerStep);
+    applySliceBlock(inOut, numFrames, mRate2, mActive2, startSampleCount,
+                    samplesPerStep);
+    applySliceBlock(inOut, numFrames, mRate3, mActive3, startSampleCount,
+                    samplesPerStep);
+  }
+
 private:
   void applySlice(float &gain, float rate, bool active, double sampleCount,
                   double samplesPerStep) {
@@ -47,6 +59,27 @@ private:
       double pos = std::fmod(sampleCount, cycle) / cycle;
       if (pos > 0.5)
         gain *= (1.0f - mDepth);
+    }
+  }
+
+  void applySliceBlock(float *inOut, int numFrames, float rate, bool active,
+                       double startSampleCount, double samplesPerStep) const {
+    if (!active || rate <= 0.0f)
+      return;
+    const double cycle = samplesPerStep / (double)rate;
+    if (cycle <= 0.0)
+      return;
+    const double halfCycle = cycle * 0.5;
+    const float atten = 1.0f - mDepth;
+    double phase = std::fmod(startSampleCount, cycle);
+    if (phase < 0.0)
+      phase += cycle;
+    for (int i = 0; i < numFrames; ++i) {
+      if (phase > halfCycle)
+        inOut[i] *= atten;
+      phase += 1.0;
+      if (phase >= cycle)
+        phase -= std::floor(phase / cycle) * cycle;
     }
   }
 

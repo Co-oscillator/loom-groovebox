@@ -1,4 +1,5 @@
 #include "MacAudioEngine.h"
+#include "DenormalDisabler.h"
 #include "Log.h"
 
 MacAudioEngine::MacAudioEngine() : mCore(std::make_unique<AudioEngineCore>()) {
@@ -239,6 +240,7 @@ OSStatus MacAudioEngine::audioCallback(void *inRefCon,
                                      UInt32 inBusNumber,
                                      UInt32 inNumberFrames,
                                      AudioBufferList *ioData) {
+    DenormalDisabler denormalDisabler;
     MacAudioEngine *engine = static_cast<MacAudioEngine*>(inRefCon);
     if (ioData->mNumberBuffers > 0) {
         float *buffer = static_cast<float*>(ioData->mBuffers[0].mData);

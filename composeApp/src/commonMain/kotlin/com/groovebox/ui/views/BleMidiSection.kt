@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,8 +149,11 @@ private fun BleMidiDialog(
     val error = midiManager.bleError.value
     val connected = midiManager.devices.value.filter { isBleDeviceId(it.id) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(permissionMissing) {
         if (!permissionMissing) midiManager.startBleScan()
+    }
+    DisposableEffect(midiManager) {
+        onDispose { midiManager.stopBleScan() }
     }
 
     AlertDialog(

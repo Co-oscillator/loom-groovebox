@@ -149,8 +149,9 @@ public:
   void setFrequency(float freq, float sampleRate) { setSampleRate(sampleRate); }
 
   void setSampleRate(float sampleRate) {
+    mSampleRate = std::max(8000.0f, sampleRate);
     for (int i = 0; i < 8; ++i) {
-      mEngines[i].setSampleRate(sampleRate);
+      mEngines[i].setSampleRate(mSampleRate);
     }
   }
 
@@ -206,7 +207,7 @@ public:
       }
 
       float pitchFreq = baseFreq + (v * v * freqRange);
-      e.setFrequency(pitchFreq, 48000.0f);
+      e.setFrequency(pitchFreq, mSampleRate);
 
     } else if (id == 1) { // REPLACES "ATK" -> "CLICK"
       // For Kicks/Toms: Control Pitch Sweep Amount
@@ -256,12 +257,34 @@ public:
     return std::tanh(mixed * 1.1f); // Reduced boost + cleaner saturation
   }
 
-  // v3.1.28: Block Rendering
+  // v4.0: Active-only block rendering (skips idle drum voices)
   void render(float *outL, float *outR, int numFrames) {
-    for (int i = 0; i < numFrames; ++i) {
-      float s = render();
-      outL[i] += s;
-      outR[i] += s;
+    int offset = 0;
+    while (offset < numFrames) {
+      int chunk = std::min(256, numFrames - offset);
+      float mix[256] = {0.0f};
+      float tmpL[256];
+      float tmpR[256];
+      for (int d = 0; d < 8; ++d) {
+        if (!mEngines[d].isActive()) {
+          mLastRenders[d] = 0.0f;
+          continue;
+        }
+        std::fill(tmpL, tmpL + chunk, 0.0f);
+        std::fill(tmpR, tmpR + chunk, 0.0f);
+        mEngines[d].render(tmpL, tmpR, chunk);
+        const float g = mGains[d];
+        for (int i = 0; i < chunk; ++i) {
+          mix[i] += tmpL[i] * g;
+        }
+        mLastRenders[d] = tmpL[chunk - 1] * g;
+      }
+      for (int i = 0; i < chunk; ++i) {
+        float s = fast_tanh(mix[i] * 1.1f);
+        outL[offset + i] += s;
+        outR[offset + i] += s;
+      }
+      offset += chunk;
     }
   }
 
@@ -295,6 +318,7 @@ public:
 
 private:
   FmEngine mEngines[8];
+  float mSampleRate = 48000.0f;
   float mLastRenders[8] = {0.0f};
   float mGains[8] = {0.65f, 0.65f, 0.65f, 0.65f, 0.65f, 0.65f, 0.65f, 0.65f};
 };

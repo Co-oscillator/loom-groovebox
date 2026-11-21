@@ -398,7 +398,7 @@ fun SettingsScreen(
                 scope.launch(Dispatchers.IO) {
                     syncNativeState(newState, nativeLib)
                     // Explicitly stop all FX if slots are cleared
-                    (0 until 5).forEach { slot -> nativeLib.setFxChain(slot, -1) }
+                    (0 until 17).forEach { fxId -> nativeLib.setFxChain(fxId, -1) }
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = Color.Red.copy(alpha = 0.6f))
@@ -1117,7 +1117,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = midiManager?.midiLog?.value ?: "".takeLast(500),
+                            text = (midiManager?.midiLog?.value ?: "").takeLast(500),
                             color = Color.Red,
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,

@@ -61,17 +61,17 @@ AudioEngineCore::AudioEngineCore() {
   setupTracks();
   for (int i = 0; i < 18; ++i) {
     mFxChainDest[i] = -1;
-    mFxBusBlockL[i].resize(1024, 0.0f);
-    mFxBusBlockR[i].resize(1024, 0.0f);
+    mFxBusBlockL[i].resize(256, 0.0f);
+    mFxBusBlockR[i].resize(256, 0.0f);
   }
-  mMixedSampleL.resize(1024, 0.0f);
-  mMixedSampleR.resize(1024, 0.0f);
-  mSidechainBuffer.resize(1024, 0.0f);
-  mSpreadL.resize(1024, 0.0f);
-  mSpreadR.resize(1024, 0.0f);
-  mWetSampleL.resize(1024, 0.0f);
-  mWetSampleR.resize(1024, 0.0f);
-  mRecordingScratchBuffer.resize(1024, 0.0f);
+  mMixedSampleL.resize(256, 0.0f);
+  mMixedSampleR.resize(256, 0.0f);
+  mSidechainBuffer.resize(256, 0.0f);
+  mSpreadL.resize(256, 0.0f);
+  mSpreadR.resize(256, 0.0f);
+  mWetSampleL.resize(256, 0.0f);
+  mWetSampleR.resize(256, 0.0f);
+  mRecordingScratchBuffer.resize(256, 0.0f);
 
 
   // FX Slot Filters (Slots 9/10)
@@ -94,11 +94,9 @@ AudioEngineCore::AudioEngineCore() {
   for (int i = 0; i < 18; ++i) {
     mFxMixLevels[i] = 1.0f;
     mFxChainDest[i] = -1;
-
-    mFxFeedbacksL[i] = 0.0f;
-    mFxFeedbacksR[i] = 0.0f;
     mFxFade[i] = 1.0f;
   }
+  mFxFeedbackMask = 0;
 
   // Initialize Filter Pedals
   mEq5BandFxL.reset();
@@ -160,14 +158,22 @@ void AudioEngineCore::setPitchBend(int trackIndex, float semitones) {
   }
 }
 
+void AudioEngineCore::updateTrackPan(Track &track, float value) {
+  float p = std::clamp(value, 0.0f, 1.0f);
+  track.pan.store(p, std::memory_order_relaxed);
+  // Unity-centered linear taper: p=0.5 -> (1,1), p=0 -> (1,0), p=1 -> (0,1)
+  track.panL = std::min(1.0f, (1.0f - p) * 2.0f);
+  track.panR = std::min(1.0f, p * 2.0f);
+}
+
 // Helper to reset a single track's parameters and engine state
 void AudioEngineCore::initTrack(int i) {
   mTracks[i].volume = 0.7f;
   mTracks[i].smoothedVolume = 0.7f;
   mTracks[i].pan = 0.5f;
   mTracks[i].smoothedPan = 0.5f;
-  mTracks[i].panL = 0.7071f;
-  mTracks[i].panR = 0.7071f;
+  mTracks[i].panL = 1.0f;
+  mTracks[i].panR = 1.0f;
   mTracks[i].mSilenceFrames = 48002;
   mTracks[i].isActive = false; // Start inactive to save CPU
 
@@ -915,174 +921,201 @@ void AudioEngineCore::updateEngineParameter(int trackIndex, int parameterId,
     return;
   }
 
-  // Common Track Params (< 100)
+  // Common Track Params (< 100) — dispatched by active engineType
   if (parameterId < 100) {
     switch (parameterId) {
     case 0:
       track.volume.store(std::max(0.001f, value));
       break;
     case 9:
-      track.pan.store(std::max(0.0f, std::min(value, 1.0f)));
-      {
-        float angle = track.pan.load() * (float)M_PI * 0.5f;
-        track.panL = cosf(angle);
-        track.panR = sinf(angle);
-      }
+      updateTrackPan(track, value);
       break;
     case 1: // Common Filter Cutoff
-      track.subtractiveEngine.setCutoff(value);
-      track.fmEngine.setFilter(value);
-      track.samplerEngine.setFilterCutoff(value);
-      track.wavetableEngine.setFilterCutoff(value);
-      track.granularEngine.setParameter(1, value);
-      track.soundFontEngine.setParameter(1, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setCutoff(value); break;
+      case 1: track.fmEngine.setFilter(value); break;
+      case 2: track.samplerEngine.setFilterCutoff(value); break;
+      case 3: track.granularEngine.setParameter(1, value); break;
+      case 4: track.wavetableEngine.setFilterCutoff(value); break;
+      case 9: track.soundFontEngine.setParameter(1, value); break;
+      }
       break;
     case 2: // Common Resonance
-      track.subtractiveEngine.setResonance(value);
-      track.fmEngine.setResonance(value);
-      track.samplerEngine.setFilterResonance(value);
-      track.wavetableEngine.setResonance(value);
-      track.granularEngine.setParameter(2, value);
-      track.soundFontEngine.setParameter(2, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setResonance(value); break;
+      case 1: track.fmEngine.setResonance(value); break;
+      case 2: track.samplerEngine.setFilterResonance(value); break;
+      case 3: track.granularEngine.setParameter(2, value); break;
+      case 4: track.wavetableEngine.setResonance(value); break;
+      case 9: track.soundFontEngine.setParameter(2, value); break;
+      }
       break;
     case 3: // Env Amount
-      track.subtractiveEngine.setFilterEnvAmount(value);
-      track.fmEngine.setParameter(3, value);
-      track.soundFontEngine.setParameter(3, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setFilterEnvAmount(value); break;
+      case 1: track.fmEngine.setParameter(3, value); break;
+      case 9: track.soundFontEngine.setParameter(3, value); break;
+      }
       break;
     case 4:
-      track.subtractiveEngine.setOscWaveform(1, value);
+      if (track.engineType == 0)
+        track.subtractiveEngine.setOscWaveform(1, value);
       break;
     case 5:
-      track.subtractiveEngine.setOscVolume(0, std::max(0.001f, value));
+      if (track.engineType == 0)
+        track.subtractiveEngine.setOscVolume(0, std::max(0.001f, value));
       break;
     case 6:
-      track.subtractiveEngine.setDetune(value);
-      track.soundFontEngine.setParameter(6, value);
+      if (track.engineType == 0)
+        track.subtractiveEngine.setDetune(value);
+      else if (track.engineType == 9)
+        track.soundFontEngine.setParameter(6, value);
       break;
     case 7:
-      // Cubic Scaling for Synth LFO too
-      track.subtractiveEngine.setLfoRate(0.01f +
-                                         (value * value * value) * 49.99f);
-      track.soundFontEngine.setParameter(7, value);
+      if (track.engineType == 0)
+        track.subtractiveEngine.setLfoRate(0.01f +
+                                           (value * value * value) * 49.99f);
+      else if (track.engineType == 9)
+        track.soundFontEngine.setParameter(7, value);
       break;
     case 8:
-      track.subtractiveEngine.setLfoDepth(value);
-      track.soundFontEngine.setParameter(8, value);
+      if (track.engineType == 0)
+        track.subtractiveEngine.setLfoDepth(value);
+      else if (track.engineType == 9)
+        track.soundFontEngine.setParameter(8, value);
       break;
     }
   }
-  // ADSR / Internal Params (100-149)
+  // ADSR / Internal Params (100-149) — dispatched by active engineType
   else if (parameterId >= 100 && parameterId < 150) {
     switch (parameterId) {
     case 120:
-      mTracks[trackIndex].audioInEngine.setParameter(120, value);
-      if (value >= 0.5f) { // Open Mode
-        // Force track active immediately (Wake Up)
-        mTracks[trackIndex].isActive = true;
-        mTracks[trackIndex].mSilenceFrames = 0;
+      if (track.engineType == 8) {
+        track.audioInEngine.setParameter(120, value);
+        if (value >= 0.5f) { // Open Mode: Wake up
+          track.isActive = true;
+          track.mSilenceFrames = 0;
+        }
       }
       break;
     case 123: // Audio In Filter Mode
-      mTracks[trackIndex].audioInEngine.setParameter(123, value);
+      if (track.engineType == 8)
+        track.audioInEngine.setParameter(123, value);
       break;
     case 100:
-      track.subtractiveEngine.setAttack(value);
-      track.samplerEngine.setAttack(value);
-      track.granularEngine.setAttack(value);
-      track.wavetableEngine.setAttack(value);
-      track.fmEngine.setParameter(100, value);
-      track.audioInEngine.setParameter(100, value);
-      track.soundFontEngine.setParameter(100, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setAttack(value); break;
+      case 1: track.fmEngine.setParameter(100, value); break;
+      case 2: track.samplerEngine.setAttack(value); break;
+      case 3: track.granularEngine.setAttack(value); break;
+      case 4: track.wavetableEngine.setAttack(value); break;
+      case 8: track.audioInEngine.setParameter(100, value); break;
+      case 9: track.soundFontEngine.setParameter(100, value); break;
+      }
       break;
     case 101:
-      track.subtractiveEngine.setDecay(value);
-      track.samplerEngine.setDecay(value);
-      track.granularEngine.setDecay(value);
-      track.wavetableEngine.setDecay(value);
-      track.fmEngine.setParameter(101, value);
-      track.audioInEngine.setParameter(101, value);
-      track.soundFontEngine.setParameter(101, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setDecay(value); break;
+      case 1: track.fmEngine.setParameter(101, value); break;
+      case 2: track.samplerEngine.setDecay(value); break;
+      case 3: track.granularEngine.setDecay(value); break;
+      case 4: track.wavetableEngine.setDecay(value); break;
+      case 8: track.audioInEngine.setParameter(101, value); break;
+      case 9: track.soundFontEngine.setParameter(101, value); break;
+      }
       break;
     case 102:
-      track.subtractiveEngine.setSustain(value);
-      track.samplerEngine.setParameter(parameterId, value);
-      track.granularEngine.setParameter(parameterId, value);
-      track.fmEngine.setParameter(parameterId, value);
-      track.wavetableEngine.setSustain(value);
-      track.audioInEngine.setParameter(parameterId, value);
-      track.soundFontEngine.setParameter(102, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setSustain(value); break;
+      case 1: track.fmEngine.setParameter(parameterId, value); break;
+      case 2: track.samplerEngine.setParameter(parameterId, value); break;
+      case 3: track.granularEngine.setParameter(parameterId, value); break;
+      case 4: track.wavetableEngine.setSustain(value); break;
+      case 8: track.audioInEngine.setParameter(parameterId, value); break;
+      case 9: track.soundFontEngine.setParameter(102, value); break;
+      }
       break;
     case 103:
-      track.subtractiveEngine.setRelease(value);
-      track.samplerEngine.setParameter(parameterId, value);
-      track.granularEngine.setParameter(parameterId, value);
-      track.fmEngine.setParameter(parameterId, value);
-      track.wavetableEngine.setRelease(value);
-      track.audioInEngine.setParameter(parameterId, value);
-      track.soundFontEngine.setParameter(103, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setRelease(value); break;
+      case 1: track.fmEngine.setParameter(parameterId, value); break;
+      case 2: track.samplerEngine.setParameter(parameterId, value); break;
+      case 3: track.granularEngine.setParameter(parameterId, value); break;
+      case 4: track.wavetableEngine.setRelease(value); break;
+      case 8: track.audioInEngine.setParameter(parameterId, value); break;
+      case 9: track.soundFontEngine.setParameter(103, value); break;
+      }
       break;
     case 104:
-      track.subtractiveEngine.setOscWaveform(0, value);
+      if (track.engineType == 0) track.subtractiveEngine.setOscWaveform(0, value);
       break;
     case 105:
-      track.subtractiveEngine.setOscWaveform(1, value);
+      if (track.engineType == 0) track.subtractiveEngine.setOscWaveform(1, value);
       break;
     case 106:
-      track.subtractiveEngine.setDetune(value);
+      if (track.engineType == 0) track.subtractiveEngine.setDetune(value);
       break;
     case 107:
-      track.subtractiveEngine.setOscVolume(0, value);
+      if (track.engineType == 0) track.subtractiveEngine.setOscVolume(0, value);
       break;
     case 108:
-      track.subtractiveEngine.setOscVolume(1, value);
+      if (track.engineType == 0) track.subtractiveEngine.setOscVolume(1, value);
       break;
     case 109:
-      track.subtractiveEngine.setOscVolume(2, value);
+      if (track.engineType == 0) track.subtractiveEngine.setOscVolume(2, value);
       break;
     case 110:
-      track.subtractiveEngine.setNoiseLevel(value);
+      if (track.engineType == 0) track.subtractiveEngine.setNoiseLevel(value);
       break;
     case 112:
     case 113:
     case 122: // Wavefold
-      track.subtractiveEngine.setParameter(parameterId, value);
-      track.samplerEngine.setParameter(parameterId, value);
-      track.audioInEngine.setParameter(parameterId, value);
-      track.soundFontEngine.setParameter(parameterId, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setParameter(parameterId, value); break;
+      case 2: track.samplerEngine.setParameter(parameterId, value); break;
+      case 8: track.audioInEngine.setParameter(parameterId, value); break;
+      case 9: track.soundFontEngine.setParameter(parameterId, value); break;
+      }
       break;
     case 118:
-      track.subtractiveEngine.setFilterEnvAmount(value);
-      track.samplerEngine.setFilterEnvAmount(value);
-      track.audioInEngine.setParameter(118, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setFilterEnvAmount(value); break;
+      case 2: track.samplerEngine.setFilterEnvAmount(value); break;
+      case 8: track.audioInEngine.setParameter(118, value); break;
+      }
       break;
     case 114:
-      track.subtractiveEngine.setFilterAttack(value);
-      track.samplerEngine.setParameter(parameterId, value);
+      if (track.engineType == 0) track.subtractiveEngine.setFilterAttack(value);
+      else if (track.engineType == 2) track.samplerEngine.setParameter(parameterId, value);
       break;
     case 115:
-      track.subtractiveEngine.setFilterDecay(value);
-      track.samplerEngine.setParameter(parameterId, value);
+      if (track.engineType == 0) track.subtractiveEngine.setFilterDecay(value);
+      else if (track.engineType == 2) track.samplerEngine.setParameter(parameterId, value);
       break;
     case 116:
-      track.subtractiveEngine.setFilterSustain(value);
-      track.samplerEngine.setParameter(parameterId, value);
+      if (track.engineType == 0) track.subtractiveEngine.setFilterSustain(value);
+      else if (track.engineType == 2) track.samplerEngine.setParameter(parameterId, value);
       break;
     case 117:
-      track.subtractiveEngine.setFilterRelease(value);
-      track.samplerEngine.setParameter(parameterId, value);
+      if (track.engineType == 0) track.subtractiveEngine.setFilterRelease(value);
+      else if (track.engineType == 2) track.samplerEngine.setParameter(parameterId, value);
+      break;
+    default:
+      if (parameterId >= 120) {
+        switch (track.engineType) {
+        case 0: track.subtractiveEngine.setParameter(parameterId, value); break;
+        case 2: track.samplerEngine.setParameter(parameterId, value); break;
+        case 3: track.granularEngine.setParameter(parameterId, value); break;
+        case 4: track.wavetableEngine.setParameter(parameterId, value); break;
+        case 5:
+          track.fmDrumEngine.setParameter(track.selectedFmDrumInstrument,
+                                          parameterId, value);
+          break;
+        case 8: track.audioInEngine.setParameter(parameterId, value); break;
+        }
+      }
       break;
     }
-  }
-  // Filter & Env (120-149)
-  else if (parameterId >= 120 && parameterId < 150) {
-    track.subtractiveEngine.setParameter(parameterId, value);
-    track.samplerEngine.setParameter(parameterId, value);
-    track.granularEngine.setParameter(parameterId, value);
-    track.wavetableEngine.setParameter(parameterId, value);
-    track.fmDrumEngine.setParameter(track.selectedFmDrumInstrument, parameterId,
-                                    value);
-    track.audioInEngine.setParameter(parameterId, value);
   }
   // FM / Sound Design (150-199)
   else if (parameterId >= 150 && parameterId < 200) {
@@ -1119,23 +1152,27 @@ void AudioEngineCore::updateEngineParameter(int trackIndex, int parameterId,
   // Sampler & Engine Sub-params (300-399)
   else if (parameterId >= 300 && parameterId < 400) {
     if (parameterId == 350) {
-      track.subtractiveEngine.setUseEnvelope(value > 0.5f);
-      track.fmEngine.setUseEnvelope(value > 0.5f);
-      track.samplerEngine.setParameter(350, value);
-      track.granularEngine.setParameter(350, value);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setUseEnvelope(value > 0.5f); break;
+      case 1: track.fmEngine.setUseEnvelope(value > 0.5f); break;
+      case 2: track.samplerEngine.setParameter(350, value); break;
+      case 3: track.granularEngine.setParameter(350, value); break;
+      }
     } else if (parameterId == 355) {
       // User requested Curve: val * val * 0.3 (Max 0.3s)
       float glideVal = value * value * 0.3f;
-      track.subtractiveEngine.setParameter(355, glideVal);
-      track.fmEngine.setParameter(355, glideVal);
-      track.samplerEngine.setParameter(355, glideVal);
-      track.granularEngine.setParameter(355, glideVal);
-      track.wavetableEngine.setParameter(355, glideVal);
-      track.soundFontEngine.setParameter(355, glideVal);
+      switch (track.engineType) {
+      case 0: track.subtractiveEngine.setParameter(355, glideVal); break;
+      case 1: track.fmEngine.setParameter(355, glideVal); break;
+      case 2: track.samplerEngine.setParameter(355, glideVal); break;
+      case 3: track.granularEngine.setParameter(355, glideVal); break;
+      case 4: track.wavetableEngine.setParameter(355, glideVal); break;
+      case 9: track.soundFontEngine.setParameter(355, glideVal); break;
+      }
     } else if (track.engineType == 5) {
       track.fmDrumEngine.setParameter(track.selectedFmDrumInstrument,
                                       parameterId - 300, value);
-    } else {
+    } else if (track.engineType == 2) {
       track.samplerEngine.setParameter(parameterId, value);
     }
   }
@@ -1303,7 +1340,7 @@ void AudioEngineCore::processCommands() {
       break;
     case AudioCommand::SET_TRACK_PAN:
       if (cmd.trackIndex >= 0 && cmd.trackIndex < (int)mTracks.size())
-        mTracks[cmd.trackIndex].pan = cmd.value;
+        updateTrackPan(mTracks[cmd.trackIndex], cmd.value);
       break;
     case AudioCommand::SET_TRACK_ACTIVE:
       if (cmd.trackIndex >= 0 && cmd.trackIndex < (int)mTracks.size())
@@ -1916,6 +1953,7 @@ void AudioEngineCore::releaseNoteLocked(int trackIndex, int note,
       track.isActive = false;
     } else {
       if (!isSequencerTrigger) {
+        note = resolveVoiceNote(trackIndex, note);
         track.mPhysicallyHeldNoteCount--;
         if (track.mPhysicallyHeldNoteCount <= 0) {
           track.mPhysicallyHeldNoteCount = 0;
@@ -2001,15 +2039,7 @@ void AudioEngineCore::releaseNoteLocked(int trackIndex, int note,
       track.wavetableEngine.releaseNote(note);
       track.analogDrumEngine.releaseNote(note);
       track.audioInEngine.releaseNote(note);
-      
       track.soundFontEngine.noteOff(note);
-      
-      // Fix: Add ALL engines to releaseNoteLocked and Retriggerings
-      track.granularEngine.releaseNote(note);
-      track.fmDrumEngine.releaseNote(note);
-      // analogDrumEngine doesn't need releaseNote, but call it for safety/future compat
-      track.analogDrumEngine.releaseNote(note);
-
     }
   }
 }
@@ -2120,7 +2150,7 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
             if (looped && track.isChainEnabled) {
               // 1. COMMIT EXECUTED STEPS BACK TO SLOT (Required for
               // recording!)
-              if (track.currentChainSlot >= 0 && track.currentChainSlot < 100) {
+              if (track.currentChainSlot >= 0 && track.currentChainSlot < 16) {
                 track.chainSlots[track.currentChainSlot].steps =
                     track.sequencer.getSteps();
                 for (int d = 0; d < 16; ++d) {
@@ -2943,6 +2973,8 @@ void AudioEngineCore::applyModulations() {
           // Macro destinations fan out to the three oscillator parameters.
           // Unlike a UI change, modulation must not be written into the base
           // parameters, otherwise it would stick after the modulation ends.
+          effectiveVal = std::clamp(effectiveVal, 0.0f, 1.0f);
+          track.appliedParameters[destId] = effectiveVal;
           static const int kMacroTargets[3][3] = {
               {104, 105, 155}, {180, 181, 182}, {170, 171, 172}};
           const int *dst = kMacroTargets[destId - 290];
@@ -2983,7 +3015,18 @@ void AudioEngineCore::applyModulations() {
       if (!stillModulated) {
         float baseVal = track.parameters[prevId];
         track.appliedParameters[prevId] = baseVal;
-        updateEngineParameter(t, prevId, baseVal);
+        if (prevId >= 290 && prevId <= 292 && track.engineType == 0) {
+          static const int kMacroTargets[3][3] = {
+              {104, 105, 155}, {180, 181, 182}, {170, 171, 172}};
+          const int *dst = kMacroTargets[prevId - 290];
+          for (int i = 0; i < 3; ++i) {
+            float targetBase = track.parameters[dst[i]];
+            track.appliedParameters[dst[i]] = targetBase;
+            updateEngineParameter(t, dst[i], targetBase);
+          }
+        } else {
+          updateEngineParameter(t, prevId, baseVal);
+        }
       }
     }
 
@@ -3974,7 +4017,9 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
   DenormalDisabler denormalDisabler;
 
   // Block-Based FX Processing Setup
-  int safeNumFrames = std::min((int)numFrames, 1024);
+  int safeNumFrames = std::min((int)numFrames, 256);
+  if (safeNumFrames <= 0)
+    return;
 
   // Buffers for dry mix and sidechain
   std::fill(mMixedSampleL.begin(), mMixedSampleL.begin() + safeNumFrames, 0.0f);
@@ -3993,34 +4038,34 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
   float* wetSampleL_arr = mWetSampleL.data();
   float* wetSampleR_arr = mWetSampleR.data();
 
-  // 1. Initialize FX Buses with Feedback from previous block
-  const float denormalBias = 1e-15f;
-  // Optimized Block Clear with NEON (v3.2.1)
-#ifdef __ARM_NEON
-  float32x4_t vDenormal = vdupq_n_f32(denormalBias);
-#endif
-  for (int b = 0; b < 18; ++b) {
-    if (mFxBusBlockL[b].size() < safeNumFrames) mFxBusBlockL[b].resize(safeNumFrames, 0.0f);
-    if (mFxBusBlockR[b].size() < safeNumFrames) mFxBusBlockR[b].resize(safeNumFrames, 0.0f);
-    
-    float* bL = mFxBusBlockL[b].data();
-    float* bR = mFxBusBlockR[b].data();
-    
-    int j = 0;
-#ifdef __ARM_NEON
-    for (; j <= safeNumFrames - 4; j += 4) {
-      vst1q_f32(&bL[j], vDenormal);
-      vst1q_f32(&bR[j], vDenormal);
+  // 1. Lazy-clear FX buses and inject previous block's backward feedback
+  uint32_t busTouchedMask = 0;
+  auto ensureBusCleared = [this, &busTouchedMask, safeNumFrames](int b) {
+    uint32_t bit = 1u << b;
+    if (!(busTouchedMask & bit)) {
+      if ((int)mFxBusBlockL[b].size() < safeNumFrames)
+        mFxBusBlockL[b].resize(safeNumFrames, 0.0f);
+      if ((int)mFxBusBlockR[b].size() < safeNumFrames)
+        mFxBusBlockR[b].resize(safeNumFrames, 0.0f);
+      std::fill_n(mFxBusBlockL[b].data(), safeNumFrames, 0.0f);
+      std::fill_n(mFxBusBlockR[b].data(), safeNumFrames, 0.0f);
+      busTouchedMask |= bit;
     }
-#endif
-    for (; j < safeNumFrames; ++j) {
-      bL[j] = bR[j] = denormalBias;
+  };
+  {
+    uint32_t fbMask = mFxFeedbackMask;
+    mFxFeedbackMask = 0;
+    while (fbMask != 0u) {
+      int b = __builtin_ctz(fbMask);
+      fbMask &= (fbMask - 1u);
+      ensureBusCleared(b);
+      float *bL = mFxBusBlockL[b].data();
+      float *bR = mFxBusBlockR[b].data();
+      for (int i = 0; i < safeNumFrames; ++i) {
+        bL[i] += mFxFeedbackBlockL[b][i];
+        bR[i] += mFxFeedbackBlockR[b][i];
+      }
     }
-    
-    // Feedback injection (with denormal protection)
-    bL[0] += mFxFeedbacksL[b] + 1e-15f;
-    bR[0] += mFxFeedbacksR[b] + 1e-15f;
-    mFxFeedbacksL[b] = mFxFeedbacksR[b] = 0.0f;
   }
 
   // --- PHASE 1: GENERATE DRY SIGNAL & FX SENDS (BLOCK PROCESSING) ---
@@ -4054,7 +4099,6 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
       float startVol = track.smoothedVolume;
       float targetVol = track.volume.load(std::memory_order_relaxed);
       float volStep = (targetVol - startVol) / (float)safeNumFrames;
-      float currentSmoothVol = startVol;
       track.smoothedVolume = targetVol; // For next block
 
       // Cache active FX sends for this block (Sparse Mixer)
@@ -4085,8 +4129,8 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
       if (shouldMute) dryScale = 0.0f;
 
       // Generate Track Block
-      float trackBlockL[1024] = {0.0f};
-      float trackBlockR[1024] = {0.0f};
+      float trackBlockL[256] = {0.0f};
+      float trackBlockR[256] = {0.0f};
 
       switch(track.engineType) {
         case 0: track.subtractiveEngine.render(trackBlockL, trackBlockR, safeNumFrames); break;
@@ -4097,7 +4141,7 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
         case 5: track.fmDrumEngine.render(trackBlockL, trackBlockR, safeNumFrames); break;
         case 6: track.analogDrumEngine.render(trackBlockL, trackBlockR, safeNumFrames); break;
         case 8: {
-          float inputBlock[1024] = {0.0f};
+          float inputBlock[256] = {0.0f};
           if (inputNeeded) {
             for (int j = 0; j < safeNumFrames; ++j) {
                inputBlock[j] = mInputRingBuffer[(mInputReadPtr + j) & 8191];
@@ -4107,6 +4151,16 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
           break;
         }
         case 9: track.soundFontEngine.render(trackBlockL, trackBlockR, safeNumFrames); break;
+      }
+
+      // Apply Track Stereo Panning (before dry mix & FX sends)
+      if (track.panL != 1.0f || track.panR != 1.0f) {
+        const float pL = track.panL;
+        const float pR = track.panR;
+        for (int i_pan = 0; i_pan < safeNumFrames; ++i_pan) {
+          trackBlockL[i_pan] *= pL;
+          trackBlockR[i_pan] *= pR;
+        }
       }
 
       // Mix into Master and FX buses (v3.1.43: Optimized with ARM NEON SIMD)
@@ -4126,8 +4180,6 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
         
         float32x4_t vMixedL = vld1q_f32(&mixedSampleL_arr[i]);
         float32x4_t vMixedR = vld1q_f32(&mixedSampleR_arr[i]);
-        
-        vld1q_f32(&mixedSampleL_arr[i]); // Prefetch hint (not real prefetch but keeps compiler happy)
         
         vMixedL = vmlaq_f32(vMixedL, vRawL, vCombinedScale);
         vMixedR = vmlaq_f32(vMixedR, vRawR, vCombinedScale);
@@ -4153,9 +4205,10 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
       }
 
       // v3.2.1: Vectorized FX Sends (NEON)
-      // This is a sparse matrix sum: mFxBus[fx] += trackBlock * sendAmt
+      // Sparse matrix sum: mFxBus[fx] += trackBlock * sendAmt
       for (int s = 0; s < activeSendCount; ++s) {
         int fxIdx = activeSendIndices[s];
+        ensureBusCleared(fxIdx);
         float sendAmt = activeSends[s];
         float* busL = mFxBusBlockL[fxIdx].data();
         float* busR = mFxBusBlockR[fxIdx].data();
@@ -4192,9 +4245,10 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
           }
         }
 
-      // Silence Detection (Block-based check)
+      // Silence Detection (Stereo block-based check; sleep even during playback)
       float blockSum = 0.0f;
-      for (int i=0; i<safeNumFrames; i+=16) blockSum += std::abs(trackBlockL[i]);
+      for (int i_s = 0; i_s < safeNumFrames; i_s += 16)
+        blockSum += std::abs(trackBlockL[i_s]) + std::abs(trackBlockR[i_s]);
       if (blockSum < 0.0001f) {
         track.mSilenceFrames += safeNumFrames;
         if (track.mSilenceFrames > 2400) {
@@ -4205,10 +4259,10 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
               break;
             }
           }
-          if (track.mPhysicallyHeldNoteCount == 0 && !activeVoices && !mIsPlaying) {
+          if (track.mPhysicallyHeldNoteCount == 0 && !activeVoices &&
+              track.mPendingNotes.empty() &&
+              !(track.engineType == 8 && inputNeeded)) {
             track.isActive = false;
-            // Keep the counter above the threshold so the silence fast-path
-            // actually skips this track until a trigger wakes it up again.
             track.mSilenceFrames = 2401;
           }
         }
@@ -4218,17 +4272,10 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
       }
     } // End track loop
     
-    // Prepare FX input buffer (Phase 1 result)
-    for (int i = 0; i < safeNumFrames; ++i) {
-        wetSampleL_arr[i] = mixedSampleL_arr[i];
-        wetSampleR_arr[i] = mixedSampleR_arr[i];
-    }
+    // wetSampleL/R stays zero-initialized here so FX mix output is additive only
     if (inputNeeded) mInputReadPtr += safeNumFrames;
 
   // --- IDLE FX GATE (performance profile) ---
-  // When the app has been silent for a while there is nothing for the FX to
-  // process. Skip Phase 2 entirely and let the output stay silent. The gate
-  // resets as soon as a track is active, the transport runs or input is live.
   bool anyAudible = mIsPlaying || inputNeeded || activeTracks > 0;
   for (const auto &t : mTracks) {
     if (!t.isDisabled && (t.isActive || t.mPhysicallyHeldNoteCount > 0)) {
@@ -4243,16 +4290,12 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
   }
   const bool runFx = !(mIdleGateEnabled && mIdleBlocks > 750); // ~4 s
 
-  // --- PER-FX SILENCE SKIP ---
-  // An enabled FX whose input bus is silent and whose tail has decayed has
-  // nothing to add. Skipping it is a large win on phone-class CPUs: the
-  // default project enables all 18 buses but has zero sends, so every effect
-  // used to process silence forever. Tail lengths are deliberately generous
-  // so delay/reverb/echo decays are never cut.
   static const int kFxTailBlockCounts[18] = {
       100, 100, 100, 100, 400, 4000, 4000, 100, 100,
       100, 100, 100, 100, 4000, 100, 100, 100, 100};
-  auto busHasSignal = [this, safeNumFrames](int index) {
+  auto busHasSignal = [this, &busTouchedMask, safeNumFrames](int index) {
+    if (!(busTouchedMask & (1u << index)))
+      return false;
     const float *l = mFxBusBlockL[index].data();
     const float *r = mFxBusBlockR[index].data();
     for (int i = 0; i < safeNumFrames; ++i) {
@@ -4264,10 +4307,10 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
   auto shouldProcessFx = [&](int index) {
     const bool enabled = fxOn(index);
     if (!enabled) {
-      // A bypassed bus only needs processing while its click-free fade-out
-      // is still running.
-      if (mFxFade[index] > 0.0f)
+      if (mFxFade[index] > 0.0f) {
+        ensureBusCleared(index);
         return true;
+      }
       mFxTailBlocks[index] = 0;
       return false;
     }
@@ -4277,55 +4320,97 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
     }
     if (mFxTailBlocks[index] > 0) {
       --mFxTailBlocks[index];
+      ensureBusCleared(index);
       return true;
     }
     return false;
   };
 
   // --- PHASE 2: BLOCK FX PROCESSING ---
-  auto routeFxBlock = [this, safeNumFrames, &wetSampleL_arr, &wetSampleR_arr, &fxOn](int index, bool isDelta, float* outBufL, float* outBufR) {
+  static const int kFxOrder[18] = {
+      0, 1, 4, 5, 6, 7, 8, 9, 10, 2, 3, 11, 12, 15, 16, 13, 14, 17};
+  auto ensureFeedbackCleared = [this, safeNumFrames](int dest) {
+    uint32_t bit = 1u << dest;
+    if (!(mFxFeedbackMask & bit)) {
+      std::fill_n(mFxFeedbackBlockL[dest], safeNumFrames, 0.0f);
+      std::fill_n(mFxFeedbackBlockR[dest], safeNumFrames, 0.0f);
+      mFxFeedbackMask |= bit;
+    }
+  };
+
+  auto routeFxBlock = [&](int index, bool isDelta, float* outBufL, float* outBufR) {
     int dest = mFxChainDest[index];
-    // Click-free bypass: ramp the wet contribution to zero over this block
-    // when the bus was just disabled (and back up when re-enabled).
     const float fadeStart = mFxFade[index];
     const float fadeTarget = fxOn(index) ? 1.0f : 0.0f;
     const float fadeStep =
         (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
-    
-    for (int i = 0; i < safeNumFrames; ++i) {
-      if (!std::isfinite(outBufL[i]) || !std::isfinite(outBufR[i])) {
-        outBufL[i] = outBufR[i] = 0.0f; 
-      }
-      
-      float outL, outR;
-      if (isDelta) {
-        outL = (mFxBusBlockL[index][i] + outBufL[i]) * mFxMixLevels[index];
-        outR = (mFxBusBlockR[index][i] + outBufR[i]) * mFxMixLevels[index];
-      } else {
-        outL = outBufL[i] * mFxMixLevels[index];
-        outR = outBufR[i] * mFxMixLevels[index];
-      }
+    const float mixLvl = mFxMixLevels[index];
 
-      const float fade = fadeStart + fadeStep * (float)i;
-      outL *= fade;
-      outR *= fade;
+    if (dest >= 0 && dest < 18) {
+      bool isForward = kFxOrder[dest] > kFxOrder[index];
+      if (isForward)
+        ensureBusCleared(dest);
+      else
+        ensureFeedbackCleared(dest);
 
-      if (dest >= 0 && dest < 18) {
-        const int order[18] = {0, 1, 4, 5, 6, 7, 8, 9, 10, 2, 3, 11, 12, 15, 16, 13, 14, 17};
-        bool isForward = order[dest] > order[index];
+      float *dstL = isForward ? mFxBusBlockL[dest].data() : mFxFeedbackBlockL[dest];
+      float *dstR = isForward ? mFxBusBlockR[dest].data() : mFxFeedbackBlockR[dest];
 
-        if (isForward) {
-          mFxBusBlockL[dest][i] += outL;
-          mFxBusBlockR[dest][i] += outR;
-        } else {
-          if (i == safeNumFrames - 1) {
-            mFxFeedbacksL[dest] += outL;
-            mFxFeedbacksR[dest] += outR;
-          }
+      for (int i = 0; i < safeNumFrames; ++i) {
+        if (!std::isfinite(outBufL[i]) || !std::isfinite(outBufR[i])) {
+          outBufL[i] = outBufR[i] = 0.0f;
         }
-      } else {
-        wetSampleL_arr[i] += outL;
-        wetSampleR_arr[i] += outR;
+        float outL = isDelta ? (mFxBusBlockL[index][i] + outBufL[i]) * mixLvl
+                             : outBufL[i] * mixLvl;
+        float outR = isDelta ? (mFxBusBlockR[index][i] + outBufR[i]) * mixLvl
+                             : outBufR[i] * mixLvl;
+        const float fade = fadeStart + fadeStep * (float)i;
+        dstL[i] += outL * fade;
+        dstR[i] += outR * fade;
+      }
+    } else {
+      for (int i = 0; i < safeNumFrames; ++i) {
+        if (!std::isfinite(outBufL[i]) || !std::isfinite(outBufR[i])) {
+          outBufL[i] = outBufR[i] = 0.0f;
+        }
+        float outL = isDelta ? (mFxBusBlockL[index][i] + outBufL[i]) * mixLvl
+                             : outBufL[i] * mixLvl;
+        float outR = isDelta ? (mFxBusBlockR[index][i] + outBufR[i]) * mixLvl
+                             : outBufR[i] * mixLvl;
+        const float fade = fadeStart + fadeStep * (float)i;
+        wetSampleL_arr[i] += outL * fade;
+        wetSampleR_arr[i] += outR * fade;
+      }
+    }
+    mFxFade[index] = fadeTarget;
+  };
+
+  auto routeSpreadFx = [&](int index, const float* bufL, const float* bufR) {
+    int dest = mFxChainDest[index];
+    const float fadeStart = mFxFade[index];
+    const float fadeTarget = fxOn(index) ? 1.0f : 0.0f;
+    const float fadeStep =
+        (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
+    if (dest >= 0 && dest < 18) {
+      bool isForward = kFxOrder[dest] > kFxOrder[index];
+      if (isForward)
+        ensureBusCleared(dest);
+      else
+        ensureFeedbackCleared(dest);
+
+      float *dstL = isForward ? mFxBusBlockL[dest].data() : mFxFeedbackBlockL[dest];
+      float *dstR = isForward ? mFxBusBlockR[dest].data() : mFxFeedbackBlockR[dest];
+      const float mixLvl = mFxMixLevels[index];
+      for (int i = 0; i < safeNumFrames; ++i) {
+        const float fade = fadeStart + fadeStep * (float)i;
+        dstL[i] += bufL[i] * mixLvl * fade;
+        dstR[i] += bufR[i] * mixLvl * fade;
+      }
+    } else {
+      for (int i = 0; i < safeNumFrames; ++i) {
+        const float fade = fadeStart + fadeStep * (float)i;
+        spreadL_arr[i] += bufL[i] * fade;
+        spreadR_arr[i] += bufR[i] * fade;
       }
     }
     mFxFade[index] = fadeTarget;
@@ -4333,8 +4418,9 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 0: Overdrive
   if (runFx && shouldProcessFx(0)) {
-    float tmpL[1024], tmpR[1024];
-    for (int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[0][i]; tmpR[i] = mFxBusBlockR[0][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[0].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[0].data(), safeNumFrames, tmpR);
     mOverdriveFxL.processBlock(tmpL, safeNumFrames);
     mOverdriveFxR.processBlock(tmpR, safeNumFrames);
     routeFxBlock(0, false, tmpL, tmpR);
@@ -4342,37 +4428,41 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 1: Bitcrusher
   if (runFx && shouldProcessFx(1)) {
-    float tmpL[1024], tmpR[1024];
-    for (int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[1][i]; tmpR[i] = mFxBusBlockR[1][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[1].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[1].data(), safeNumFrames, tmpR);
     mBitcrusherFxL.processBlock(tmpL, safeNumFrames);
     mBitcrusherFxR.processBlock(tmpR, safeNumFrames);
     routeFxBlock(1, false, tmpL, tmpR);
   }
 
-  // FX 9: HP LFO
+  // FX 9: HP LFO (sync R to L's pre-block phase before processing)
   if (runFx && shouldProcessFx(9)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[9][i]; tmpR[i] = mFxBusBlockR[9][i]; }
-    mHpLfoL.processBlock(tmpL, safeNumFrames, mSampleRate);
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[9].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[9].data(), safeNumFrames, tmpR);
     mHpLfoR.syncFrom(mHpLfoL);
+    mHpLfoL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mHpLfoR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(9, false, tmpL, tmpR);
   }
 
-  // FX 10: LP LFO
+  // FX 10: LP LFO (sync R to L's pre-block phase before processing)
   if (runFx && shouldProcessFx(10)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[10][i]; tmpR[i] = mFxBusBlockR[10][i]; }
-    mLpLfoL.processBlock(tmpL, safeNumFrames, mSampleRate);
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[10].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[10].data(), safeNumFrames, tmpR);
     mLpLfoR.syncFrom(mLpLfoL);
+    mLpLfoL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mLpLfoR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(10, false, tmpL, tmpR);
   }
 
   // FX 2: Chorus
   if (runFx && shouldProcessFx(2)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[2][i]; tmpR[i] = mFxBusBlockR[2][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[2].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[2].data(), safeNumFrames, tmpR);
     mChorusFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mChorusFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(2, false, tmpL, tmpR);
@@ -4380,8 +4470,9 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 3: Phaser
   if (runFx && shouldProcessFx(3)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[3][i]; tmpR[i] = mFxBusBlockR[3][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[3].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[3].data(), safeNumFrames, tmpR);
     mPhaserFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mPhaserFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(3, false, tmpL, tmpR);
@@ -4389,90 +4480,57 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 4: Tape Wobble
   if (runFx && shouldProcessFx(4)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[4][i]; tmpR[i] = mFxBusBlockR[4][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[4].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[4].data(), safeNumFrames, tmpR);
     mTapeWobbleFx.processBlockStereo(tmpL, tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(4, true, tmpL, tmpR); // Delta Mode
   }
 
   // FX 5: Delay
   if (runFx && shouldProcessFx(5)) {
-    float dL[1024], dR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { dL[i] = mFxBusBlockL[5][i]; dR[i] = mFxBusBlockR[5][i]; }
+    float dL[256], dR[256];
+    std::copy_n(mFxBusBlockL[5].data(), safeNumFrames, dL);
+    std::copy_n(mFxBusBlockR[5].data(), safeNumFrames, dR);
     mDelayFx.processBlockStereo(dL, dR, safeNumFrames, mSampleRate);
-    int dest = mFxChainDest[5];
-    const float fadeStart = mFxFade[5];
-    const float fadeTarget = fxOn(5) ? 1.0f : 0.0f;
-    const float fadeStep =
-        (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
-    if (dest >= 0 && dest < 18) {
-      for(int i=0; i<safeNumFrames; ++i) {
-        const float fade = fadeStart + fadeStep * (float)i;
-        mFxBusBlockL[dest][i] += dL[i] * mFxMixLevels[5] * fade;
-        mFxBusBlockR[dest][i] += dR[i] * mFxMixLevels[5] * fade;
-      }
-      // Note: Backward chaining handled via loop if applicable
-    } else {
-      for(int i=0; i<safeNumFrames; ++i) {
-        const float fade = fadeStart + fadeStep * (float)i;
-        spreadL_arr[i] += dL[i] * fade;
-        spreadR_arr[i] += dR[i] * fade;
-      }
-    }
-    mFxFade[5] = fadeTarget;
+    routeSpreadFx(5, dL, dR);
   }
 
   // FX 6: Reverb
   if (runFx && shouldProcessFx(6)) {
-    float rL[1024], rR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { rL[i] = mFxBusBlockL[6][i]; rR[i] = mFxBusBlockR[6][i]; }
+    float rL[256], rR[256];
+    std::copy_n(mFxBusBlockL[6].data(), safeNumFrames, rL);
+    std::copy_n(mFxBusBlockR[6].data(), safeNumFrames, rR);
     mReverbFx.processBlockStereoWet(rL, rR, safeNumFrames);
-    int dest = mFxChainDest[6];
-    const float fadeStart = mFxFade[6];
-    const float fadeTarget = fxOn(6) ? 1.0f : 0.0f;
-    const float fadeStep =
-        (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
-    if (dest >= 0 && dest < 18) {
-      for(int i=0; i<safeNumFrames; ++i) {
-        const float fade = fadeStart + fadeStep * (float)i;
-        mFxBusBlockL[dest][i] += rL[i] * mFxMixLevels[6] * fade;
-        mFxBusBlockR[dest][i] += rR[i] * mFxMixLevels[6] * fade;
-      }
-    } else {
-      for(int i=0; i<safeNumFrames; ++i) {
-        const float fade = fadeStart + fadeStep * (float)i;
-        spreadL_arr[i] += rL[i] * fade;
-        spreadR_arr[i] += rR[i] * fade;
-      }
-    }
-    mFxFade[6] = fadeTarget;
+    routeSpreadFx(6, rL, rR);
   }
 
-  // FX 7: Slicer (Requires mSampleCount per sample)
+  // FX 7: Slicer (block-level phase step, no per-sample fmod)
   if (runFx && shouldProcessFx(7)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) {
-      tmpL[i] = mSlicerFxL.process(mFxBusBlockL[7][i], mSampleCount + i, mSamplesPerStep);
-      tmpR[i] = mSlicerFxR.process(mFxBusBlockR[7][i], mSampleCount + i, mSamplesPerStep);
-    }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[7].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[7].data(), safeNumFrames, tmpR);
+    double sc = mSampleCount.load(std::memory_order_relaxed);
+    double sps = mSamplesPerStep.load(std::memory_order_relaxed);
+    mSlicerFxL.processBlock(tmpL, safeNumFrames, sc, sps);
+    mSlicerFxR.processBlock(tmpR, safeNumFrames, sc, sps);
     routeFxBlock(7, false, tmpL, tmpR);
   }
 
-  // FX 8: Compressor (Requires sidechain)
+  // FX 8: Compressor (linked stereo envelope)
   if (runFx && shouldProcessFx(8)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[8][i]; tmpR[i] = mFxBusBlockR[8][i]; }
-    mCompressorFx.processBlock(tmpL, sidechain_arr, safeNumFrames);
-    // Duplicate compressor for right? Or mono shared state? Current code used `mCompressorFx.process(R)`
-    // So we use mCompressorFx for right as well
-    mCompressorFx.processBlock(tmpR, sidechain_arr, safeNumFrames);
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[8].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[8].data(), safeNumFrames, tmpR);
+    mCompressorFx.processBlockStereo(tmpL, tmpR, sidechain_arr, safeNumFrames);
     routeFxBlock(8, false, tmpL, tmpR);
   }
 
   // FX 11: Flanger
   if (runFx && shouldProcessFx(11)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[11][i]; tmpR[i] = mFxBusBlockR[11][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[11].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[11].data(), safeNumFrames, tmpR);
     mFlangerFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mFlangerFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(11, true, tmpL, tmpR); // Delta Mode
@@ -4480,43 +4538,40 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 12: FilterPedal 0
   if (runFx && shouldProcessFx(12)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[12][i]; tmpR[i] = mFxBusBlockR[12][i]; }
-    for(int i=0; i<safeNumFrames; ++i) { 
-      tmpL[i] = mFilterPedalL[0].process(tmpL[i], mSampleRate);
-      tmpR[i] = mFilterPedalR[0].process(tmpR[i], mSampleRate);
-    }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[12].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[12].data(), safeNumFrames, tmpR);
+    mFilterPedalL[0].processBlock(tmpL, safeNumFrames, mSampleRate);
+    mFilterPedalR[0].processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(12, false, tmpL, tmpR);
   }
 
   // FX 15: FilterPedal 1
   if (runFx && shouldProcessFx(15)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[15][i]; tmpR[i] = mFxBusBlockR[15][i]; }
-    for(int i=0; i<safeNumFrames; ++i) { 
-      tmpL[i] = mFilterPedalL[1].process(tmpL[i], mSampleRate);
-      tmpR[i] = mFilterPedalR[1].process(tmpR[i], mSampleRate);
-    }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[15].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[15].data(), safeNumFrames, tmpR);
+    mFilterPedalL[1].processBlock(tmpL, safeNumFrames, mSampleRate);
+    mFilterPedalR[1].processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(15, false, tmpL, tmpR);
   }
 
   // FX 16: FilterPedal 2
   if (runFx && shouldProcessFx(16)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[16][i]; tmpR[i] = mFxBusBlockR[16][i]; }
-    for(int i=0; i<safeNumFrames; ++i) { 
-      tmpL[i] = mFilterPedalL[2].process(tmpL[i], mSampleRate);
-      tmpR[i] = mFilterPedalR[2].process(tmpR[i], mSampleRate);
-    }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[16].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[16].data(), safeNumFrames, tmpR);
+    mFilterPedalL[2].processBlock(tmpL, safeNumFrames, mSampleRate);
+    mFilterPedalR[2].processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(16, false, tmpL, tmpR);
   }
 
   // FX 13: Tape Echo
   if (runFx && shouldProcessFx(13)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { 
-      tmpL[i] = mFxBusBlockL[13][i] + 1.0e-18f; 
-      tmpR[i] = mFxBusBlockR[13][i] + 1.0e-18f; 
+    float tmpL[256], tmpR[256];
+    for (int i = 0; i < safeNumFrames; ++i) {
+      tmpL[i] = mFxBusBlockL[13][i] + 1.0e-18f;
+      tmpR[i] = mFxBusBlockR[13][i] + 1.0e-18f;
     }
     mTapeEchoFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mTapeEchoFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
@@ -4525,8 +4580,9 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 14: Octaver
   if (runFx && shouldProcessFx(14)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[14][i]; tmpR[i] = mFxBusBlockR[14][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[14].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[14].data(), safeNumFrames, tmpR);
     mOctaverFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mOctaverFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(14, false, tmpL, tmpR);
@@ -4534,8 +4590,9 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 
   // FX 17: Eq5Band
   if (runFx && shouldProcessFx(17)) {
-    float tmpL[1024], tmpR[1024];
-    for(int i=0; i<safeNumFrames; ++i) { tmpL[i] = mFxBusBlockL[17][i]; tmpR[i] = mFxBusBlockR[17][i]; }
+    float tmpL[256], tmpR[256];
+    std::copy_n(mFxBusBlockL[17].data(), safeNumFrames, tmpL);
+    std::copy_n(mFxBusBlockR[17].data(), safeNumFrames, tmpR);
     mEq5BandFxL.processBlock(tmpL, safeNumFrames, mSampleRate);
     mEq5BandFxR.processBlock(tmpR, safeNumFrames, mSampleRate);
     routeFxBlock(17, false, tmpL, tmpR);

@@ -25,17 +25,17 @@ public:
     if (!std::isfinite(input))
       input = 0.0f;
 
-    // Wow & Flutter LFOs (Use std::sin for smooth derivative/pitch)
+    // Wow & Flutter LFOs (normalized [0, 1) cycles per second)
     mWowPhase += 0.5f / sampleRate;
-    if (mWowPhase > 6.283185f)
-      mWowPhase -= 6.283185f;
+    if (mWowPhase >= 1.0f)
+      mWowPhase -= 1.0f;
 
     mFlutterPhase += 12.0f / sampleRate;
-    if (mFlutterPhase > 6.283185f)
-      mFlutterPhase -= 6.283185f;
+    if (mFlutterPhase >= 1.0f)
+      mFlutterPhase -= 1.0f;
 
-    float modulation = (std::sin(mWowPhase) * mWowAmount) +
-                       (std::sin(mFlutterPhase) * mFlutterAmount);
+    float modulation = (FastSine::get(mWowPhase) * mWowAmount) +
+                       (FastSine::get(mFlutterPhase) * mFlutterAmount);
 
     float targetDelaySamples = (mTime + modulation * mTime) * sampleRate;
 

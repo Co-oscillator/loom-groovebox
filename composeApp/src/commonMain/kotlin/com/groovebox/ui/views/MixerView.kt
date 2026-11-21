@@ -19,8 +19,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.groovebox.GrooveboxState
+import com.groovebox.LocalLiveTelemetry
 import com.groovebox.NativeLib
 import com.groovebox.EngineType
+import com.groovebox.ui.LocalFocusedSetter
 import com.groovebox.ui.components.Knob
 import com.groovebox.ui.components.EngineIcon
 import com.groovebox.ui.theme.getEngineColor
@@ -30,6 +32,8 @@ import com.groovebox.ui.theme.getEngineColor
 fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = LocalFocusedSetter.current
+    val telemetry = LocalLiveTelemetry.current
     val engineTypes = remember { EngineType.values() }
 
     Column(
@@ -105,9 +109,9 @@ fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, na
                             if (newType != latestState.tracks[i].engineType) {
                                 val newTracks = latestState.tracks.toMutableList()
                                 newTracks[i] = newTracks[i].copy(engineType = newType)
+                                localFocusedSetter("ENGINE: ${newType.name.replace("_", " ")}")
                                 latestOnStateChange(latestState.copy(
-                                    tracks = newTracks,
-                                    focusedValue = "ENGINE: ${newType.name.replace("_", " ")}"
+                                    tracks = newTracks
                                 ))
                                 nativeLib.setEngineType(i, engineIdx)
                             }
@@ -137,7 +141,7 @@ fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, na
                             modifier = Modifier.size(42.dp),
                             color = if (track.isDisabled) Color.Gray.copy(alpha = 0.4f)
                                     else if (isSelected) engineColor else Color.White.copy(alpha = 0.8f),
-                            isGenerating = track.isAudiblyActive && !track.isDisabled
+                            isGenerating = (if (telemetry != null) (telemetry.trackActiveMask and (1 shl i)) != 0 else track.isAudiblyActive) && !track.isDisabled
                         )
                         
                         // "OFF" chip shown when track is disabled
@@ -211,9 +215,9 @@ fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, na
                         onValueChangeOverride = { newVal ->
                             val newTracks = latestState.tracks.toMutableList()
                             newTracks[i] = newTracks[i].copy(volume = newVal)
+                            localFocusedSetter("CH ${i+1} V51: ${(newVal * 100).toInt()}%")
                             latestOnStateChange(latestState.copy(
-                                tracks = newTracks,
-                                focusedValue = "CH ${i+1} V51: ${(newVal * 100).toInt()}%"
+                                tracks = newTracks
                             ))
                             nativeLib.setTrackVolume(i, newVal)
                         }
@@ -221,7 +225,7 @@ fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, na
 
                     // Pan Knob (NEW)
                     Knob(
-                        label = "PAN",
+                        label = "PAN", 
                         initialValue = 0.5f,
                         parameterId = 9, // Native ID for Track Pan
                         state = state,
@@ -235,9 +239,9 @@ fun MixerView(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, na
                         onValueChangeOverride = { newVal ->
                             val newTracks = latestState.tracks.toMutableList()
                             newTracks[i] = newTracks[i].copy(pan = newVal)
+                            localFocusedSetter("CH ${i+1} PAN: ${if(newVal < 0.45f) "L" else if(newVal > 0.55f) "R" else "C"} ${(newVal * 100).toInt()}")
                             latestOnStateChange(latestState.copy(
-                                tracks = newTracks,
-                                focusedValue = "CH ${i+1} PAN: ${if(newVal < 0.45f) "L" else if(newVal > 0.55f) "R" else "C"} ${(newVal * 100).toInt()}"
+                                tracks = newTracks
                             ))
                             nativeLib.setParameter(i, 9, newVal)
                         }

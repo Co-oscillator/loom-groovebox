@@ -33,17 +33,11 @@ public:
   float foldWave(float sample, float amount) {
     if (amount <= 0.0f)
       return sample;
-    float threshold = 1.0f - (amount * 0.9f);
-    if (threshold < 0.1f)
-      threshold = 0.1f;
-
-    if (std::abs(sample) > threshold) {
-      float m = fmodf(sample + threshold, threshold * 4.0f);
-      if (m < 0) m += threshold * 4.0f;
-      if (m < threshold * 2.0f) sample = m - threshold;
-      else sample = 3.0f * threshold - m;
-    }
-    return sample / threshold;
+    float threshold = std::max(0.1f, 1.0f - (amount * 0.9f));
+    float invT = 1.0f / threshold;
+    float m = (sample + threshold) * (0.25f * invT);
+    m -= std::floor(m);
+    return 1.0f - std::abs(4.0f * m - 2.0f);
   }
 
   inline float poly_blep(float t, float dt) const {
@@ -106,19 +100,23 @@ public:
     float phase = mPhase + modulation;
     phase -= std::floor(phase);
 
-    float dt = mPhaseIncrement;
+    float step = mPhaseIncrement * fmFreqMult;
+    float dt = std::abs(step);
     float sample = 0.0f;
 
     // Use a local copy to avoid repeated class member access in main path
     if (mMorphActive) {
       float v = mMorphValue;
-      float detent = 0.05f;
-      if (v < detent) v = 0.0f;
-      else if (v > 0.333333f - detent && v < 0.333333f + detent) v = 0.333333f;
-      else if (v > 0.666666f - detent && v < 0.666666f + detent) v = 0.666666f;
-      else if (v > 1.0f - detent) v = 1.0f;
-
-      if (v <= 0.333333f) {
+      const float detent = 0.05f;
+      if (v < detent) {
+        sample = getShapeSample(Waveform::Sine, phase, dt);
+      } else if (v > 0.333333f - detent && v < 0.333333f + detent) {
+        sample = getShapeSample(Waveform::Triangle, phase, dt);
+      } else if (v > 0.666666f - detent && v < 0.666666f + detent) {
+        sample = getShapeSample(Waveform::Sawtooth, phase, dt);
+      } else if (v > 1.0f - detent) {
+        sample = getShapeSample(Waveform::Square, phase, dt);
+      } else if (v <= 0.333333f) {
         float mix = v * 3.0f;
         sample = getShapeSample(Waveform::Sine, phase, dt) * (1.0f - mix) +
                  getShapeSample(Waveform::Triangle, phase, dt) * mix;
@@ -139,8 +137,9 @@ public:
       sample = foldWave(sample, waveFold);
     }
 
-    mPhase += dt * fmFreqMult;
-    if (mPhase >= 1.0f) mPhase -= 1.0f;
+    mPhase += step;
+    if (mPhase >= 1.0f || mPhase < 0.0f)
+      mPhase -= std::floor(mPhase);
 
     return sample;
   }

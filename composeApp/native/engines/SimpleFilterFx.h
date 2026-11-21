@@ -33,6 +33,7 @@ public:
   void snap() {
     mCutoff = mTargetCutoff;
     mResonance = mTargetResonance;
+    mDirty = true;
   }
 
   void setMix(float mix) { mMix = mix; }
@@ -47,44 +48,84 @@ public:
     if (sampleRate <= 0.0f)
       return input;
 
-    // Smooth parameters
-    mCutoff += 0.002f * (mTargetCutoff - mCutoff);
-    mResonance += 0.002f * (mTargetResonance - mResonance);
-
-    float f_clipped = std::max(20.0f, std::min(mCutoff, sampleRate / 6.0f));
-    float g = std::tan((float)M_PI * f_clipped / sampleRate);
-    float q = 1.0f / mResonance;
-    float d = 1.0f / (1.0f + g * (g + q));
-
-    float hp = (input - (q + g) * mState1 - mState2) * d;
-    float bp = g * hp + mState1;
-    mState1 = g * hp + bp;
-    float lp = g * bp + mState2;
-    mState2 = g * bp + lp;
-
-    float wet = 0.0f;
-    switch (mMode) {
-    case LP:
-      wet = lp;
-      break;
-    case HP:
-      wet = hp;
-      break;
-    case BP:
-      wet = bp;
-      break;
-    default:
-      wet = lp;
-      break;
+    // Smooth & update filter coefficients when changing or every 16 samples
+    const bool smoothing = (std::abs(mTargetCutoff - mCutoff) > 0.05f) ||
+                           (std::abs(mTargetResonance - mResonance) > 1e-4f);
+    if (smoothing || mDirty || sampleRate != mLastSampleRate ||
+        (mControlCounter & 15u) == 0u) {
+      if (smoothing) {
+        mCutoff += 0.002f * (mTargetCutoff - mCutoff);
+        mResonance += 0.002f * (mTargetResonance - mResonance);
+      } else {
+        mCutoff = mTargetCutoff;
+        mResonance = mTargetResonance;
+      }
+      updateCoeffs(sampleRate);
     }
+    ++mControlCounter;
 
-    float out = input * (1.0f - mMix) + wet * mMix;
+    return processCore(input);
+  }
 
-    // Optional: Gain compensation for high resonance
-    // Scaling by 1.0 / sqrt(Q) or similar to keep power roughly constant
-    float compensation = 1.0f / (1.0f + (mResonance - 0.707f) * 0.35f);
-    out *= compensation;
+  void processBlock(float *inOut, int numFrames, float sampleRate) {
+    if (sampleRate <= 0.0f || numFrames <= 0)
+      return;
+    mMix = 1.0f;
 
+    for (int i = 0; i < numFrames; ++i) {
+      float input = inOut[i];
+      if (!std::isfinite(input))
+        input = 0.0f;
+
+      const bool smoothing = (std::abs(mTargetCutoff - mCutoff) > 0.05f) ||
+                             (std::abs(mTargetResonance - mResonance) > 1e-4f);
+      if (smoothing) {
+        mCutoff += 0.002f * (mTargetCutoff - mCutoff);
+        mResonance += 0.002f * (mTargetResonance - mResonance);
+        if ((i & 15) == 0 || i == 0)
+          updateCoeffs(sampleRate);
+      } else if (mDirty || sampleRate != mLastSampleRate) {
+        mCutoff = mTargetCutoff;
+        mResonance = mTargetResonance;
+        updateCoeffs(sampleRate);
+      }
+
+      inOut[i] = processCore(input);
+    }
+    mControlCounter += (uint32_t)numFrames;
+  }
+
+  void clear() {
+    mState1 = 0.0f;
+    mState2 = 0.0f;
+    mDirty = true;
+  }
+
+private:
+  void updateCoeffs(float sampleRate) {
+    float f_clipped = std::max(20.0f, std::min(mCutoff, sampleRate / 6.0f));
+    mG = std::tan((float)M_PI * f_clipped / sampleRate);
+    mQ = 1.0f / std::max(0.1f, mResonance);
+    mD = 1.0f / (1.0f + mG * (mG + mQ));
+    mCompensation = 1.0f / (1.0f + (mResonance - 0.707f) * 0.35f);
+    mLastSampleRate = sampleRate;
+    mDirty = false;
+  }
+
+  inline float processCore(float input) {
+    float hp = (input - (mQ + mG) * mState1 - mState2) * mD;
+    float bp = mG * hp + mState1;
+    mState1 = mG * hp + bp;
+    float lp = mG * bp + mState2;
+    mState2 = mG * bp + lp;
+
+    float wet = lp;
+    if (mMode == HP)
+      wet = hp;
+    else if (mMode == BP)
+      wet = bp;
+
+    float out = wet * mCompensation;
     if (!std::isfinite(out)) {
       mState1 = 0.0f;
       mState2 = 0.0f;
@@ -93,12 +134,6 @@ public:
     return out;
   }
 
-  void clear() {
-    mState1 = 0.0f;
-    mState2 = 0.0f;
-  }
-
-private:
   float mCutoff = 200.0f; // Lower default for audible filtering
   float mTargetCutoff = 200.0f;
   float mResonance = 0.707f;
@@ -106,6 +141,15 @@ private:
   float mMix =
       1.0f; // Full wet - routing via SEND controls whether audio reaches filter
   Mode mMode = LP;
+
+  // Cached TPT coefficients
+  float mG = 0.01f;
+  float mQ = 1.414f;
+  float mD = 0.98f;
+  float mCompensation = 1.0f;
+  float mLastSampleRate = 0.0f;
+  uint32_t mControlCounter = 0;
+  bool mDirty = true;
 
   // Filter State (TPT form)
   float mState1 = 0.0f;

@@ -3,7 +3,7 @@ package com.groovebox.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.forEachGesture
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,7 +75,7 @@ fun Knob(
     // - reset when parameterId changes
     // - reset when trackIndex changes (unless it's a global/shared override)
     // - reset when effectiveValue changes IF NOT HELD (to avoid fighting UI vs global state)
-    var value by remember(parameterId, trackIndex, effectiveValue) { mutableStateOf(effectiveValue) }
+    var value by remember(parameterId, trackIndex) { mutableStateOf(effectiveValue) }
     var isHeld by remember { mutableStateOf(false) }
 
     val isModTarget = latestState.tracks[trackIndex].padModTargetId == parameterId
@@ -102,25 +102,29 @@ fun Knob(
     } else null
 
     // Check if this parameter is locked on the current track (any step)
-    val hasLocks = remember(trackIndex, parameterId, state.tracks[trackIndex].steps, state.tracks[trackIndex].drumSteps) {
-        val t = state.tracks[trackIndex]
-        if (t.engineType == EngineType.FM_DRUM) {
-            t.drumSteps.any { steps -> steps.any { it.parameterLocks.containsKey(parameterId) } }
+    val trackForLocks = state.tracks[trackIndex]
+    val isTrackMultiLane = trackForLocks.engineType == EngineType.FM_DRUM ||
+        trackForLocks.engineType == EngineType.ANALOG_DRUM ||
+        (trackForLocks.engineType == EngineType.SAMPLER && (trackForLocks.parameters[320] ?: 0f) > 0.6f)
+    val hasLocks = remember(trackIndex, parameterId, isTrackMultiLane, trackForLocks.steps, trackForLocks.drumSteps) {
+        if (isTrackMultiLane) {
+            trackForLocks.drumSteps.any { steps -> steps.any { it.parameterLocks.containsKey(parameterId) } }
         } else {
-            t.steps.any { it.parameterLocks.containsKey(parameterId) }
+            trackForLocks.steps.any { it.parameterLocks.containsKey(parameterId) }
         }
     }
 
     // Check if specifically locked on currently targeted step (if in p-lock mode)
-    val isLockedOnTarget = remember(state.isParameterLocking, state.lockingTarget, trackIndex, parameterId, state.tracks) {
-        if (!state.isParameterLocking || state.lockingTarget == null) false
-        else if (state.tracks[trackIndex].engineType == EngineType.FM_DRUM) {
-            val drumInstrumentIndex = state.lockingTarget!!.first 
-            val stepIdx = state.lockingTarget!!.second 
-            state.tracks[trackIndex].drumSteps.getOrNull(drumInstrumentIndex)?.getOrNull(stepIdx)?.parameterLocks?.containsKey(parameterId) ?: false
+    val isLockedOnTarget = remember(state.isParameterLocking, state.lockingTarget, trackIndex, parameterId, isTrackMultiLane, trackForLocks) {
+        val target = state.lockingTarget
+        if (!state.isParameterLocking || target == null) false
+        else if (isTrackMultiLane) {
+            val drumInstrumentIndex = target.first
+            val stepIdx = target.second
+            trackForLocks.drumSteps.getOrNull(drumInstrumentIndex)?.getOrNull(stepIdx)?.parameterLocks?.containsKey(parameterId) ?: false
         } else {
-             val stepIdx = state.lockingTarget!!.second 
-             state.tracks[trackIndex].steps.getOrNull(stepIdx)?.parameterLocks?.containsKey(parameterId) ?: false
+            val stepIdx = target.second
+            trackForLocks.steps.getOrNull(stepIdx)?.parameterLocks?.containsKey(parameterId) ?: false
         }
     }
 
@@ -215,42 +219,43 @@ fun Knob(
                     } else if (state.lfoLearnActive || state.macroLearnActive) {
                         detectTapGestures {
                             if (parameterId >= 0) {
-                                if (state.lfoLearnActive) {
-                                    val lfoIdx = state.lfoLearnLfoIndex
+                                val cur = latestState
+                                if (cur.lfoLearnActive) {
+                                    val lfoIdx = cur.lfoLearnLfoIndex
                                     if (lfoIdx != -1) {
-                                        val oldTargetId = state.lfos[lfoIdx].targetId
+                                        val oldTargetId = cur.lfos[lfoIdx].targetId
                                         if (oldTargetId != -1 && oldTargetId != parameterId) {
-                                            nativeLib.setRouting(latestState.selectedTrackIndex, -1, 2 + lfoIdx, 5, 0.0f, oldTargetId)
+                                            nativeLib.setRouting(cur.selectedTrackIndex, -1, 2 + lfoIdx, 5, 0.0f, oldTargetId)
                                         }
-                                        nativeLib.setRouting(latestState.selectedTrackIndex, -1, 2 + lfoIdx, 5, 1.0f, parameterId)
-                                        val newLfos = state.lfos.toMutableList()
+                                        nativeLib.setRouting(cur.selectedTrackIndex, -1, 2 + lfoIdx, 5, 1.0f, parameterId)
+                                        val newLfos = cur.lfos.toMutableList()
                                         newLfos[lfoIdx] = newLfos[lfoIdx].copy(targetType = 1, targetId = parameterId, targetLabel = label)
-                                        latestOnStateChange(latestState.copy(lfos = newLfos, lfoLearnActive = false))
+                                        latestOnStateChange(cur.copy(lfos = newLfos, lfoLearnActive = false))
                                     }
-                                } else if (state.macroLearnActive) {
-                                    val macroIdx = state.macroLearnMacroIndex
-                                    val tIdx = state.macroLearnTargetIndex
+                                } else if (cur.macroLearnActive) {
+                                    val macroIdx = cur.macroLearnMacroIndex
+                                    val tIdx = cur.macroLearnTargetIndex
                                     if (macroIdx != -1 && tIdx != -1) {
-                                         val currentMacro = state.macros[macroIdx]
+                                         val currentMacro = cur.macros[macroIdx]
                                          val currentTargets = currentMacro.targets.toMutableList()
                                          if (tIdx < currentTargets.size) {
                                              val oldTargetId = currentTargets[tIdx].targetId
                                              if (oldTargetId != -1 && oldTargetId != parameterId) {
-                                                 nativeLib.setRouting(latestState.selectedTrackIndex, -1, 10 + macroIdx, 5, 0.0f, oldTargetId)
+                                                 nativeLib.setRouting(cur.selectedTrackIndex, -1, 10 + macroIdx, 5, 0.0f, oldTargetId)
                                              }
-                                             nativeLib.setRouting(latestState.selectedTrackIndex, -1, 10 + macroIdx, 5, 1.0f, parameterId)
+                                             nativeLib.setRouting(cur.selectedTrackIndex, -1, 10 + macroIdx, 5, 1.0f, parameterId)
                                              currentTargets[tIdx] = currentTargets[tIdx].copy(targetId = parameterId, targetLabel = label)
-                                             val newMacros = state.macros.toMutableList()
+                                             val newMacros = cur.macros.toMutableList()
                                              newMacros[macroIdx] = newMacros[macroIdx].copy(targets = currentTargets)
-                                             latestOnStateChange(latestState.copy(macros = newMacros, macroLearnActive = false))
+                                             latestOnStateChange(cur.copy(macros = newMacros, macroLearnActive = false))
                                          }
                                     }
                                 }
                             }
                         }
                     } else {
-                        forEachGesture {
-                            awaitPointerEventScope {
+                        awaitEachGesture {
+                            try {
                                 val down = awaitFirstDown()
                                 
                                 // PAD MOD LEARN LOGIC
@@ -272,7 +277,7 @@ fun Knob(
                                             latestState.splitRight.copy(modTargetId = parameterId)
                                         else latestState.splitRight
                                     ))
-                                    return@awaitPointerEventScope
+                                    return@awaitEachGesture
                                 }
                                 
                                 isHeld = true
@@ -367,11 +372,13 @@ fun Knob(
                                                     if (targetIdx != null) {
                                                         nativeLib.setParameterLock(trackIndex, targetIdx, parameterId, nextValue)
                                                         val newState = latestState.copy(
-                                                            focusedValue = valStr,
                                                             tracks = latestState.tracks.mapIndexed { tIdx, t ->
                                                                 if (tIdx == trackIndex) {
                                                                     val sIdx = targetIdx
-                                                                    if (t.engineType == EngineType.FM_DRUM) {
+                                                                    val isMultiTrack = t.engineType == EngineType.FM_DRUM ||
+                                                                        t.engineType == EngineType.ANALOG_DRUM ||
+                                                                        (t.engineType == EngineType.SAMPLER && (t.parameters[320] ?: 0f) > 0.6f)
+                                                                    if (isMultiTrack) {
                                                                         val inst = t.selectedFmDrumInstrument
                                                                         t.copy(drumSteps = t.drumSteps.mapIndexed { di, ds ->
                                                                             if (di == inst) ds.mapIndexed { si, s -> if (si == sIdx) s.copy(parameterLocks = s.parameterLocks + (parameterId to nextValue)) else s }
@@ -393,29 +400,24 @@ fun Knob(
                                     }
                                     event.changes.forEach { it.consume() }
                                 } while (event.changes.any { it.pressed })
-                                
-                                localFocusedSetter.invoke(null)
-                                
+
                                 if (parameterId != -1) {
                                     val isAutoLocking = latestState.isRecording && latestState.isPlaying
                                     val isLockingMode = latestState.isParameterLocking || isAutoLocking
-                                    
+
                                     if (!isLockingMode) {
                                         val finalValue = value
                                         latestOnStateChange(latestState.copy(
-                                            focusedValue = null,
                                             tracks = latestState.tracks.mapIndexed { idx, t ->
                                                 if (idx == trackIndex) t.copy(parameters = t.parameters + (parameterId to finalValue))
                                                 else t
                                             }
                                         ))
-                                    } else {
-                                        latestOnStateChange(latestState.copy(focusedValue = null))
                                     }
-                                } else {
-                                    latestOnStateChange(latestState.copy(focusedValue = null))
                                 }
+                            } finally {
                                 isHeld = false
+                                localFocusedSetter.invoke(null)
                             }
                         }
                     }

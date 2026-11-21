@@ -491,7 +491,8 @@ public:
     v.note = note;
     v.baseVelocity = velocity / 127.0f;
     v.noteOnTime = mCurrentTime.load(); // Added this line
-    v.envelope.setSampleRate(48000.0f);
+    float sr = (float)std::max(8000, mSampleRate);
+    v.envelope.setSampleRate(sr);
     v.envelope.setParameters(mAttack, mDecay, mSustain, mRelease);
     v.envelope.trigger();
 
@@ -530,7 +531,7 @@ public:
     if (mSliceLockEnabled && v.sliceIdx >= 0 && v.sliceIdx < 16) {
       const auto &p = mSliceParams[v.sliceIdx];
       v.envelope.setParameters(p.attack, p.decay, p.sustain, p.release);
-      v.filter.setParams(p.cutoff * 10000.0f, p.resonance, 48000.0f);
+      v.filter.setParams(p.cutoff * 10000.0f, p.resonance, sr);
       v.slicePitch = p.pitch;
       v.sliceReverse = p.reverse;
       v.sliceCutoff = p.cutoff;
@@ -539,7 +540,7 @@ public:
                 std::begin(v.fxSends));
     } else {
       v.envelope.setParameters(mAttack, mDecay, mSustain, mRelease);
-      v.filter.setParams(mFilterCutoff * 10000.0f, mFilterResonance, 48000.0f);
+      v.filter.setParams(mFilterCutoff * 10000.0f, mFilterResonance, sr);
       v.slicePitch = 0.0f;
       v.sliceReverse = 0.0f;
       v.sliceCutoff = 0.0f;    // Default to 0 if not slice-locked
@@ -722,9 +723,11 @@ public:
       mRepeats = static_cast<int>(value * 15.0f) + 1;
       break;
     }
-    for (auto &v : mVoices) {
-      if (v.active)
-        v.envelope.setParameters(mAttack, mDecay, mSustain, mRelease);
+    if (id >= 310 && id <= 313) {
+      for (auto &v : mVoices) {
+        if (v.active)
+          v.envelope.setParameters(mAttack, mDecay, mSustain, mRelease);
+      }
     }
   }
 
@@ -1020,7 +1023,7 @@ public:
           if (mSmoothSpeed < -12.0)
             mSmoothSpeed = -12.0;
 
-          baseResampleRate = (float)mSmoothSpeed;
+          baseResampleRate = (float)mSmoothSpeed * bendFactor;
         }
 
         v.position += baseResampleRate;
@@ -1127,7 +1130,8 @@ public:
         cutoff += env * voiceEnvAmount * 12000.0f;
         cutoff = std::max(20.0f, std::min(20000.0f, cutoff));
 
-        v.filter.setParams(cutoff, 0.7f + baseReson * 5.0f, 48000.0f);
+        v.filter.setParams(cutoff, 0.7f + baseReson * 5.0f,
+                           (float)std::max(8000, mSampleRate));
       }
       voiceOutput = v.filter.process(voiceOutput, TSvf::LowPass);
 

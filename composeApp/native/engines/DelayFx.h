@@ -35,7 +35,7 @@ private:
 
 class DelayFx {
 public:
-  DelayFx(int maxDelayFrames = 192000) {
+  DelayFx(int maxDelayFrames = 80000) {
     mBufferL.assign(maxDelayFrames, 0.0f);
     mBufferR.assign(maxDelayFrames, 0.0f);
     for (int i = 0; i < 3; ++i) {
@@ -198,15 +198,21 @@ public:
       }
     };
 
-    // Cutoff mapping: 20Hz to 20kHz
-    float cutoff = 20.0f + (mFilterMix * mFilterMix * 19980.0f);
-    cutoff = std::max(20.0f, std::min(sampleRate * 0.45f, cutoff));
+    // Cutoff mapping: 20Hz to 20kHz (cached every 16 samples or param/sr change)
+    if ((mSvfCounter++ & 15u) == 0u || sampleRate != mLastSvfSampleRate ||
+        std::abs(mFilterMix - mLastFilterMix) > 1e-4f ||
+        std::abs(mResonance - mLastResonance) > 1e-4f) {
+      float cutoff = 20.0f + (mFilterMix * mFilterMix * 19980.0f);
+      cutoff = std::max(20.0f, std::min(sampleRate * 0.45f, cutoff));
+      mCachedG = tanf((float)M_PI * cutoff / sampleRate);
+      mCachedK = 2.0f - (mResonance * 1.95f);
+      mLastSvfSampleRate = sampleRate;
+      mLastFilterMix = mFilterMix;
+      mLastResonance = mResonance;
+    }
 
-    float g = tanf(M_PI * cutoff / sampleRate);
-    float k = 2.0f - (mResonance * 1.95f);
-
-    float filteredL = processFilter(delayedL, mSvfZ1L, mSvfZ2L, g, k);
-    float filteredR = processFilter(delayedR, mSvfZ1R, mSvfZ2R, g, k);
+    float filteredL = processFilter(delayedL, mSvfZ1L, mSvfZ2L, mCachedG, mCachedK);
+    float filteredR = processFilter(delayedR, mSvfZ1R, mSvfZ2R, mCachedG, mCachedK);
 
     // NaN/Inf guard on filter state (can blow up with extreme resonance +
     // feedback)
@@ -329,6 +335,12 @@ private:
   DelayDetails::TinyAllPass mDiffL[3], mDiffR[3];
   uint32_t mSilentCounter = 48000;
   float mSampleRate = 48000.0f;
+  uint32_t mSvfCounter = 0;
+  float mCachedG = 0.35f;
+  float mCachedK = 2.0f;
+  float mLastSvfSampleRate = 0.0f;
+  float mLastFilterMix = -1.0f;
+  float mLastResonance = -1.0f;
 };
 
 #endif // DELAY_FX_H

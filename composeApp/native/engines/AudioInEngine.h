@@ -143,7 +143,7 @@ public:
         v.active = false;
         // Clear filter state when inactive to prevent denormal/resonance
         // build-up
-        v.svf.setParams(1000.0f, 0.7f, 48000.0f); // Default safe point
+        v.svf.setParams(1000.0f, 0.7f, mSampleRate);
         return 0.0f;
       }
     } else {
@@ -151,10 +151,6 @@ public:
       // 1. Bypass Amp Envelope entirely (Unity Gain env)
       env = 1.0f;
       // 2. Bypass Filter Envelope modulation (Static Filter)
-      //    User wants input -> Filter -> FX without trigger.
-      //    If we set fEnv = 1.0, the Cutoff is modulated to max (or min if amt
-      //    negative). If we set fEnv = 0.0, the Cutoff is set purely by the
-      //    Cutoff Knob. This matches standard "Gate Open" behavior on synths.
       fEnv = 0.0f;
     }
 
@@ -164,9 +160,7 @@ public:
     if (mWavefold > 0.001f) {
       float foldAmount = 1.0f + mWavefold * 10.0f;
       out *= foldAmount;
-      // Simple folding: if > 1, fold back (reflected)
-      // Iterative approach
-      for (int i = 0; i < 3; ++i) { // Limit iterations for performance
+      for (int i = 0; i < 3; ++i) {
         if (out > 1.0f)
           out = 2.0f - out;
         else if (out < -1.0f)
@@ -177,17 +171,18 @@ public:
       out = fast_tanh(out);
     }
 
-    // Stable TSvf Filter
-    float cutoffNormalized = mCutoff + (fEnv * mFilterAmt);
-    cutoffNormalized = std::max(0.001f, std::min(0.999f, cutoffNormalized));
+    // Update SVF coefficients at 16-sample control rate
+    if ((mControlCounter++ & 15u) == 0u || mLastSvfSampleRate != mSampleRate) {
+      float cutoffNormalized = mCutoff + (fEnv * mFilterAmt);
+      cutoffNormalized = std::max(0.001f, std::min(0.999f, cutoffNormalized));
 
-    // Exponential mapping
-    float low = 20.0f;
-    float high = std::min(mSampleRate * 0.49f, 20000.0f);
-    float freq = low * powf(high / low, cutoffNormalized);
-
-    float resonance = std::max(0.1f, mResonance);
-    v.svf.setParams(freq, resonance, mSampleRate);
+      float low = 20.0f;
+      float high = std::min(mSampleRate * 0.49f, 20000.0f);
+      float freq = low * powf(high / low, cutoffNormalized);
+      float resonance = std::max(0.1f, mResonance);
+      v.svf.setParams(freq, resonance, mSampleRate);
+      mLastSvfSampleRate = mSampleRate;
+    }
 
     TSvf::Type type = TSvf::LowPass;
     if (mFilterMode == 1)
@@ -231,5 +226,7 @@ private:
   int mFilterMode = 0; // 0=LP, 1=HP, 2=BP
   float mAttack = 0.01f, mDecay = 0.1f, mSustain = 1.0f, mRelease = 0.1f;
   float mF_Atk = 0.01f, mF_Dcy = 0.1f, mF_Sus = 1.0f, mF_Rel = 0.1f;
+  uint32_t mControlCounter = 0;
+  float mLastSvfSampleRate = 0.0f;
   Eq5BandFx mEq;
 };

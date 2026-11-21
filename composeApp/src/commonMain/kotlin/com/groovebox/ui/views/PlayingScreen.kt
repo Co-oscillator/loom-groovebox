@@ -55,6 +55,7 @@ import com.groovebox.ui.components.Knob
 import com.groovebox.ui.components.EngineIcon
 import com.groovebox.ui.theme.getEngineColor
 import com.groovebox.ui.LocalFocusedValue
+import com.groovebox.ui.LocalFocusedSetter
 import com.groovebox.utils.isPerVoiceModDest
 import com.groovebox.utils.padRows
 import com.groovebox.utils.padCols
@@ -101,6 +102,7 @@ fun PlayingPad(
 ) {
                 // Fix for stale state capture: Maintain reference to the most recent state
                 val currentState by rememberUpdatedState(latestState)
+                val latestOnStateChange by rememberUpdatedState(onStateChange)
                 var isLocallyPressed by remember { mutableStateOf(false) }
                 // Visual state follows local press but with release delay
                 var isVisuallyPressed by remember { mutableStateOf(false) }
@@ -215,7 +217,7 @@ fun PlayingPad(
                                             try {
                                                 if (currentState.jumpModeWaitingForTap && targetTrackIndex == null) {
                                                     nativeLib.jumpToStep(currentBank * 16 + padIndex)
-                                                    onStateChange(currentState.copy(jumpModeWaitingForTap = false))
+                                                    latestOnStateChange(currentState.copy(jumpModeWaitingForTap = false))
                                                 } else {
                                                     if (triggeredNote in 0..127 &&
                                                         !currentState.tracks[currentTIdx].isDisabled) {
@@ -382,6 +384,17 @@ fun PlayingPad(
         close()
     }
 
+@Immutable
+private data class TonnetzPadSpec(
+    val xPos: Float,
+    val yPos: Float,
+    val noteVal: Int,
+    val color: Color,
+    val cellSize: Dp,
+    val visualW: Dp,
+    val visualH: Dp
+)
+
     @Composable
     fun TonnetzGrid(
         state: GrooveboxState,
@@ -390,6 +403,8 @@ fun PlayingPad(
         onStateChange: (GrooveboxState) -> Unit,
         empledManager: EmpledManager? = null
     ) {
+        val latestState by rememberUpdatedState(state)
+        val latestOnStateChange by rememberUpdatedState(onStateChange)
         BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
             val density = LocalDensity.current.density
             val widthPx = constraints.maxWidth.toFloat()
@@ -405,127 +420,93 @@ fun PlayingPad(
                 else -> isTabletDetected // Auto
             }
             
-            // Target Density: 
-            // Tablet: ~10 rows, 10 cols (alternating 10/9)
-            // Phone: 9 rows, alternating 8/9 pads
-            val targetRows = if (isTablet) 10 else 9
-            val targetCols = if (isTablet) 10 else 9 // Max cols
-
-            // Geometry constants (normalized to radius 1)
-            // Hex Width (point to point horizontal) = 2 * radius (No, flat top?)
-            // Wait, previous shape was Pointy Topped.
-            // Pointy Topped:
-            //   Width = sqrt(3) * radius
-            //   Height = 2 * radius
-            //   Horiz spacing = Width
-            //   Vert spacing = 3/4 * Height
-            // My previous code:
-            //   hexHeight = hexRadiusPx * 2f (Height)
-            //   colWidth = hexHeight * 0.866f (Width? No. 2 * r * sqrt(3)/2 = r * sqrt(3). Correct.)
-            
-            // To fit targetRows/Cols:
-            // Width needed = targetCols * (sqrt(3) * r) + (0.5 * sqrt(3) * r for offset)
-            // Height needed = targetRows * (1.5 * r) + (0.5 * r)
-            
-            val sqrt3 = 1.732f
-            val widthFactor = targetCols * sqrt3 + (0.5f * sqrt3)
-            val heightFactor = targetRows * 1.5f + 0.5f
-            
-            val radiusByWidth = widthPx / widthFactor
-            val radiusByHeight = heightPx / heightFactor
-            
-            // Use the smaller radius to fit within bounds
-            val hexRadiusPx = kotlin.math.min(radiusByWidth, radiusByHeight) * 0.95f // 5% margin
-            val hexRadius = (hexRadiusPx / density).dp
-            
-            val hexHeight = hexRadiusPx * 2f
-            val rowHeight = hexHeight * 0.75f
-            val colWidth = hexHeight * 0.866f // sqrt(3)/2
-            
-            val rows = targetRows
-            val cols = targetCols // We iterate 0..9, but modify checks
-            
-            // Center the grid content
-            val totalGridWidth = (cols) * colWidth + (colWidth * 0.5f)
-            val totalGridHeight = rows * rowHeight + (hexHeight * 0.25f) // Correct total height calc
-            val startX = (widthPx - totalGridWidth) / 2f
-            val startY = (heightPx - totalGridHeight) / 2f
-            
-            val rootNote = state.rootNote
-            
-            (0 until rows).forEach { r ->
-                // Tablet: Alternating 10, 9, 10, 9...
-                // Phone: Alternating 8, 9, 8, 9... (Top row 8)
-                val numColsInRow = if (isTablet) {
-                    if (r % 2 == 0) 10 else 9
-                } else {
-                    if (r % 2 == 0) 8 else 9
-                }
-                
-                (0 until numColsInRow).forEach { c ->
-                    // Center the shorter rows based on configuration
-                    
+            val padSpecs = remember(widthPx, heightPx, density, isTablet, state.rootNote, engineColor) {
+                val targetRows = if (isTablet) 10 else 9
+                val targetCols = if (isTablet) 10 else 9
+                val sqrt3 = 1.732f
+                val widthFactor = targetCols * sqrt3 + (0.5f * sqrt3)
+                val heightFactor = targetRows * 1.5f + 0.5f
+                val radiusByWidth = widthPx / widthFactor
+                val radiusByHeight = heightPx / heightFactor
+                val hexRadiusPx = kotlin.math.min(radiusByWidth, radiusByHeight) * 0.95f
+                val hexRadius = (hexRadiusPx / density).dp
+                val cellSize = hexRadius * 2
+                val hexHeight = hexRadiusPx * 2f
+                val rowHeight = hexHeight * 0.75f
+                val colWidth = hexHeight * 0.866f
+                val totalGridWidth = targetCols * colWidth + (colWidth * 0.5f)
+                val totalGridHeight = targetRows * rowHeight + (hexHeight * 0.25f)
+                val startX = (widthPx - totalGridWidth) / 2f
+                val startY = (heightPx - totalGridHeight) / 2f
+                val rootNote = state.rootNote
+                val spacing = 6.dp
+                val visualH = (hexRadius * 2 - spacing).coerceAtLeast(10.dp)
+                val visualW = visualH * 0.866f
+                val rCenter = targetRows / 2
+                val cCenter = if (isTablet) 5 else 4
+                val list = ArrayList<TonnetzPadSpec>(targetRows * targetCols)
+                for (r in 0 until targetRows) {
+                    val numColsInRow = if (isTablet) {
+                        if (r % 2 == 0) 10 else 9
+                    } else {
+                        if (r % 2 == 0) 8 else 9
+                    }
                     val isShortRow = if (isTablet) (r % 2 != 0) else (r % 2 == 0)
                     val xOffset = if (isShortRow) colWidth * 0.5f else 0f
-                    
-                    val xPos = startX + c * colWidth + xOffset
-                    val yPos = startY + r * rowHeight
-                    
-                    // Note Mapping
-                    // Center (r=rows/2, c=cols/2) to Root.
-                    val rCenter = rows / 2
-                    val cCenter = if (isTablet) 5 else 4 // Approx center col
-                    
-                    val rRel = (rows - 1 - r) - rCenter // Invert Y so up is higher pitch
-                    val cRel = c - cCenter
-                    
-                    val noteVal = rootNote + (cRel * 7) + (rRel * 4)
-                    
-                    if (noteVal in 0..127) {
-                        val isBlack = isBlackKey(noteVal)
-                        val isRootRel = (noteVal % 12) == (state.rootNote % 12)
-                        
-                        // New Shading Logic
-                        val pColor = if (isRootRel) {
-                            engineColor // Root: Full color
-                        } else if (isBlack) {
-                            // "Black" key: Darker shade of engine color
-                            androidx.compose.ui.graphics.lerp(Color.Black, engineColor, 0.6f)
-                        } else {
-                            // "White" key: Slightly desaturated or standard engine color
-                            engineColor.copy(alpha = 0.6f) 
-                        }
-                        
-                        // Spacing: Shrink visual pad within grid cell
-                        val spacing = 6.dp
-                        // Aspect Ratio Fix: Hexagon is 0.866 wide relative to height
-                        // We calculate Visual Height first (vertical constraint)
-                        val visualH = (hexRadius * 2 - spacing).coerceAtLeast(10.dp)
-                        // Then calculate Visual Width to maintain 0.866 aspect ratio
-                        val visualW = (visualH * 0.866f)
-                        
-                        Box(modifier = Modifier
-                            .offset { IntOffset(xPos.toInt(), yPos.toInt()) }
-                            .size(hexRadius * 2), // Grid cell size
-                            contentAlignment = Alignment.Center
-                        ) {
-                             PlayingPad(
-                                padIndex = -1,
-                                note = noteVal,
-                                padSize = 0.dp, // Ignore square size, use custom
-                                customWidth = visualW,
-                                customHeight = visualH,
-                                padColor = pColor, // Use the computed shaded color
-                                isPlaying = state.isPlaying,
-                                currentStep = state.currentStep,
-                                nativeLib = nativeLib,
-                                latestState = state,
-                                onStateChange = onStateChange,
-                                empledManager = empledManager,
-                                shape = HexagonShape,
-                                isSolidStyle = true
+                    val rRel = (targetRows - 1 - r) - rCenter
+                    for (c in 0 until numColsInRow) {
+                        val cRel = c - cCenter
+                        val noteVal = rootNote + (cRel * 7) + (rRel * 4)
+                        if (noteVal in 0..127) {
+                            val isBlack = isBlackKey(noteVal)
+                            val isRootRel = (noteVal % 12) == (rootNote % 12)
+                            val pColor = if (isRootRel) {
+                                engineColor
+                            } else if (isBlack) {
+                                androidx.compose.ui.graphics.lerp(Color.Black, engineColor, 0.6f)
+                            } else {
+                                engineColor.copy(alpha = 0.6f)
+                            }
+                            list.add(
+                                TonnetzPadSpec(
+                                    xPos = startX + c * colWidth + xOffset,
+                                    yPos = startY + r * rowHeight,
+                                    noteVal = noteVal,
+                                    color = pColor,
+                                    cellSize = cellSize,
+                                    visualW = visualW,
+                                    visualH = visualH
+                                )
                             )
                         }
+                    }
+                }
+                list
+            }
+
+            padSpecs.forEach { spec ->
+                key(spec.noteVal, spec.xPos, spec.yPos) {
+                    Box(modifier = Modifier
+                        .offset { IntOffset(spec.xPos.toInt(), spec.yPos.toInt()) }
+                        .size(spec.cellSize),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayingPad(
+                            padIndex = -1,
+                            note = spec.noteVal,
+                            padSize = 0.dp,
+                            customWidth = spec.visualW,
+                            customHeight = spec.visualH,
+                            padColor = spec.color,
+                            isPlaying = state.isPlaying,
+                            currentStep = state.currentStep,
+                            nativeLib = nativeLib,
+                            latestState = latestState,
+                            onStateChange = latestOnStateChange,
+                            empledManager = empledManager,
+                            shape = HexagonShape,
+                            isSolidStyle = true
+                        )
                     }
                 }
             }
@@ -1182,18 +1163,21 @@ fun MacKeysGrid(
     onStateChange: (GrooveboxState) -> Unit,
     empledManager: EmpledManager? = null
 ) {
-    val track = state.tracks[state.selectedTrackIndex]
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
     val scaleNotes = remember(state.rootNote, state.scaleType) {
         ScaleLogic.generateScaleNotes(state.rootNote, state.scaleType, 46)
     }
+    val blackKeyColor = remember(engineColor) {
+        androidx.compose.ui.graphics.lerp(Color.DarkGray, engineColor, 0.4f)
+    }
+    val keyRows = remember { listOf(12, 13, 11, 10) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val rows = listOf(12, 13, 11, 10) // Number of keys per row (1-0/-/= , Q-[, A-', Z-/)
             var currentIndex = 0
-            rows.forEachIndexed { rowIndex, colCount ->
+            keyRows.forEachIndexed { rowIndex, colCount ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // Indentation logic for keyboard look
                     val rowPadding = when(rowIndex) {
                         1 -> 12.dp
                         2 -> 18.dp
@@ -1208,7 +1192,6 @@ fun MacKeysGrid(
                         
                         Box(modifier = Modifier.size(38.dp)) {
                             if (isOctaveKey) {
-                                // Draw an octave indicator or just a grayed out key
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1222,7 +1205,7 @@ fun MacKeysGrid(
                                 key(state.selectedTrackIndex, padIndex) {
                                     val note = scaleNotes.getOrElse(padIndex) { state.rootNote + padIndex }
                                     val isBlack = isBlackKey(note)
-                                    val padColor = if (isBlack) androidx.compose.ui.graphics.lerp(Color.DarkGray, engineColor, 0.4f) else engineColor
+                                    val padColor = if (isBlack) blackKeyColor else engineColor
                                     
                                     PlayingPad(
                                         padIndex = padIndex,
@@ -1232,8 +1215,8 @@ fun MacKeysGrid(
                                         isPlaying = state.isPlaying,
                                         currentStep = state.currentStep,
                                         nativeLib = nativeLib,
-                                        latestState = state,
-                                        onStateChange = onStateChange,
+                                        latestState = latestState,
+                                        onStateChange = latestOnStateChange,
                                         empledManager = empledManager,
                                         isSolidStyle = false
                                     )
@@ -1252,6 +1235,7 @@ fun MacKeysGrid(
 fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib, engineColor: Color) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = LocalFocusedSetter.current
     
     val platformInfo = LocalPlatformInfo.current
     val isWideScreenAuto = (platformInfo.screenWidthDp.toFloat() / platformInfo.screenHeightDp.toFloat()) > 1.7f
@@ -1311,21 +1295,21 @@ fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> U
                                 RoundedCornerShape(16.dp)
                             )
                             .pointerInput(i, state.midiLearnActive, state.midiLearnStep, state.lfoLearnActive, state.macroLearnActive) {
-                                if (state.lfoLearnActive || state.macroLearnActive) {
+                                if (latestState.lfoLearnActive || latestState.macroLearnActive) {
                                     detectTapGestures {
-                                        if (state.lfoLearnActive) {
-                                            val lfoIdx = state.lfoLearnLfoIndex
+                                        if (latestState.lfoLearnActive) {
+                                            val lfoIdx = latestState.lfoLearnLfoIndex
                                             if (lfoIdx != -1) {
                                                 nativeLib.setRouting(latestState.selectedTrackIndex, -1, 2 + lfoIdx, 5, 1.0f, routing.targetId)
-                                                val newLfos = state.lfos.toMutableList()
+                                                val newLfos = latestState.lfos.toMutableList()
                                                 newLfos[lfoIdx] = newLfos[lfoIdx].copy(targetType = 1, targetId = routing.targetId, targetLabel = routing.parameterName)
                                                 latestOnStateChange(latestState.copy(lfos = newLfos, lfoLearnActive = false))
                                             }
-                                        } else if (state.macroLearnActive) {
-                                            val macroIdx = state.macroLearnMacroIndex
-                                            val tIdx = state.macroLearnTargetIndex
+                                        } else if (latestState.macroLearnActive) {
+                                            val macroIdx = latestState.macroLearnMacroIndex
+                                            val tIdx = latestState.macroLearnTargetIndex
                                             if (macroIdx != -1 && tIdx != -1) {
-                                                 val newMacros = state.macros.toMutableList()
+                                                 val newMacros = latestState.macros.toMutableList()
                                                  val currentTargets = newMacros[macroIdx].targets.toMutableList()
                                                  if (tIdx < currentTargets.size) {
                                                       nativeLib.setRouting(latestState.selectedTrackIndex, -1, 10 + macroIdx, 5, 1.0f, routing.targetId)
@@ -1336,7 +1320,7 @@ fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> U
                                             }
                                         }
                                     }
-                                } else if (state.midiLearnActive && state.midiLearnStep == 1) {
+                                } else if (latestState.midiLearnActive && latestState.midiLearnStep == 1) {
                                     detectTapGestures(
                                         onTap = {
                                             latestOnStateChange(latestState.copy(midiLearnStep = 2, midiLearnSelectedStrip = i))
@@ -1373,10 +1357,10 @@ fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> U
                                                 }
                                             }
 
+                                            localFocusedSetter(String.format("%.2f", newVal))
                                             latestOnStateChange(latestState.copy(
                                                 stripValues = newValues,
                                                 focusedParameter = if (routing.targetType == 1) routing.targetId else null,
-                                                focusedValue = String.format("%.2f", newVal),
                                                 tracks = if (isLockingMode && routing.targetType == 1) {
                                                     val targetIdx = if (isAutoLocking) latestState.currentStep else latestState.lockingTarget?.second
                                                      if (targetIdx != null) {
@@ -1406,21 +1390,19 @@ fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> U
                                         onDragEnd = {
                                             val isAutoLocking = latestState.isRecording && latestState.isPlaying
                                             val isLockingMode = latestState.isParameterLocking || isAutoLocking
+                                            localFocusedSetter(null)
                                             if (!isLockingMode && routing.targetType == 1) {
                                                 val finalVal = latestState.stripValues[i]
                                                 latestOnStateChange(latestState.copy(
-                                                    focusedValue = null,
                                                     tracks = latestState.tracks.mapIndexed { idx, t ->
                                                         if (idx == latestState.selectedTrackIndex) t.copy(parameters = t.parameters + (routing.targetId to finalVal))
                                                         else t
                                                     }
                                                 ))
-                                            } else {
-                                                latestOnStateChange(latestState.copy(focusedValue = null))
                                             }
                                         },
                                         onDragCancel = {
-                                            latestOnStateChange(latestState.copy(focusedValue = null))
+                                            localFocusedSetter(null)
                                         }
                                     )
                                 }
@@ -1695,6 +1677,8 @@ fun ArpSettingsSheet(
     nativeLib: NativeLib
 ) {
     var copyDialogLive by remember { mutableStateOf<Boolean?>(null) }
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (isOpen) {
@@ -1767,15 +1751,17 @@ fun ArpSettingsSheet(
                                 val isSelected = config.mode == mode
                                 Button(
                                     onClick = {
-                                        val newConfig = config.copy(mode = mode)
-                                        val newTracks = state.tracks.mapIndexed { i, t -> if (i == state.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
-                                        onStateChange(state.copy(tracks = newTracks))
+                                        val cur = latestState
+                                        val curCfg = cur.tracks[cur.selectedTrackIndex].arpConfig
+                                        val newConfig = curCfg.copy(mode = mode)
+                                        val newTracks = cur.tracks.mapIndexed { i, t -> if (i == cur.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
+                                        latestOnStateChange(cur.copy(tracks = newTracks))
                                         nativeLib.setArpConfig(
-                                            state.selectedTrackIndex, 
-                                            mode.ordinal, 
-                                            newConfig.octaves, 
-                                            newConfig.inversion, 
-                                            newConfig.isLatched, 
+                                            cur.selectedTrackIndex,
+                                            mode.ordinal,
+                                            newConfig.octaves,
+                                            newConfig.inversion,
+                                            newConfig.isLatched,
                                             newConfig.isMutated,
                                             newConfig.rhythms.map { it.toBooleanArray() }.toTypedArray(),
                                             newConfig.randomSequence.toIntArray(),
@@ -1803,15 +1789,17 @@ fun ArpSettingsSheet(
                                 val isSelected = config.mode == mode
                                 Button(
                                     onClick = {
-                                        val newConfig = config.copy(mode = mode)
-                                        val newTracks = state.tracks.mapIndexed { i, t -> if (i == state.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
-                                        onStateChange(state.copy(tracks = newTracks))
+                                        val cur = latestState
+                                        val curCfg = cur.tracks[cur.selectedTrackIndex].arpConfig
+                                        val newConfig = curCfg.copy(mode = mode)
+                                        val newTracks = cur.tracks.mapIndexed { i, t -> if (i == cur.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
+                                        latestOnStateChange(cur.copy(tracks = newTracks))
                                         nativeLib.setArpConfig(
-                                            state.selectedTrackIndex, 
-                                            mode.ordinal, 
-                                            newConfig.octaves, 
-                                            newConfig.inversion, 
-                                            newConfig.isLatched, 
+                                            cur.selectedTrackIndex,
+                                            mode.ordinal,
+                                            newConfig.octaves,
+                                            newConfig.inversion,
+                                            newConfig.isLatched,
                                             newConfig.isMutated,
                                             newConfig.rhythms.map { it.toBooleanArray() }.toTypedArray(),
                                             newConfig.randomSequence.toIntArray(),
@@ -1856,13 +1844,15 @@ fun ArpSettingsSheet(
                                         parameterId = -99, // Custom
                                         state = state,
                                         onStateChange = { newState ->
-                                            val v = newState.tracks[state.selectedTrackIndex].parameters[-99] ?: initialV
+                                            val cur = latestState
+                                            val curCfg = cur.tracks[cur.selectedTrackIndex].arpConfig
+                                            val v = newState.tracks[cur.selectedTrackIndex].parameters[-99] ?: initialV
                                             val idx = ((v * 0.99f) * numericRates.size).toInt().coerceIn(0, numericRates.size - 1)
                                             val newRate = numericRates[idx]
-                                            val newConfig = config.copy(arpRate = newRate)
-                                            val newTracks = state.tracks.mapIndexed { i, t -> if (i == state.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
-                                            onStateChange(state.copy(tracks = newTracks))
-                                            nativeLib.setArpRate(state.selectedTrackIndex, newRate, config.arpDivisionMode)
+                                            val newConfig = curCfg.copy(arpRate = newRate)
+                                            val newTracks = cur.tracks.mapIndexed { i, t -> if (i == cur.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
+                                            latestOnStateChange(cur.copy(tracks = newTracks))
+                                            nativeLib.setArpRate(cur.selectedTrackIndex, newRate, curCfg.arpDivisionMode)
                                         },
                                         nativeLib = nativeLib,
                                         knobSize = 60.dp,
@@ -2105,15 +2095,17 @@ fun ArpSettingsSheet(
                                 Knob(
                                     label = "WEIRD",
                                     initialValue = config.weird,
-                                    parameterId = -102, // Custom
+                                    parameterId = -103, // Custom
                                     state = state,
                                     onStateChange = { newState ->
-                                        val v = newState.tracks[state.selectedTrackIndex].parameters[-102] ?: config.weird
-                                        val newConfig = config.copy(weird = v)
-                                        val newTracks = state.tracks.mapIndexed { i, t -> if (i == state.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
-                                        onStateChange(state.copy(tracks = newTracks))
+                                        val cur = latestState
+                                        val curCfg = cur.tracks[cur.selectedTrackIndex].arpConfig
+                                        val v = newState.tracks[cur.selectedTrackIndex].parameters[-103] ?: curCfg.weird
+                                        val newConfig = curCfg.copy(weird = v)
+                                        val newTracks = cur.tracks.mapIndexed { i, t -> if (i == cur.selectedTrackIndex) t.copy(arpConfig = newConfig) else t }
+                                        latestOnStateChange(cur.copy(tracks = newTracks))
                                         nativeLib.setArpConfig(
-                                            state.selectedTrackIndex,
+                                            cur.selectedTrackIndex,
                                             newConfig.mode.ordinal,
                                             newConfig.octaves,
                                             newConfig.inversion,

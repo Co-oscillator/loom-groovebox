@@ -39,10 +39,11 @@ public:
 
   float processSample(float input, float sampleRate) {
     // Control rate update (every 16 samples)
-    if (mControlCounter++ % 16 == 0) {
+    if ((mControlCounter++ & 15u) == 0u || sampleRate != mLastSampleRate) {
+      mLastSampleRate = sampleRate;
       // 1. LFO Calculation (Control Rate)
       float rateHz = 0.02f + (mRate * mRate) * 29.98f; // 0.02Hz to 30Hz range
-      mPhase += (rateHz * 16.0f) / sampleRate;
+      mPhase += (rateHz * 16.0f) / std::max(1.0f, sampleRate);
       if (mPhase >= 1.0f) {
         mPhase -= floorf(mPhase);
         mNoiseSeed = (mNoiseSeed * 1103515245 + 12345);
@@ -55,10 +56,9 @@ public:
       float lfoValue = 0.0f;
       int shapeIdx = static_cast<int>(mShape * 4.99f);
       switch (shapeIdx) {
-      case 0: { // Sine
-        lfoValue = sinf(mPhase * 2.0f * (float)M_PI);
+      case 0: // Sine
+        lfoValue = FastSine::get(mPhase);
         break;
-      }
       case 1: // Triangle
         lfoValue =
             (mPhase < 0.5f) ? (4.0f * mPhase - 1.0f) : (3.0f - 4.0f * mPhase);
@@ -75,19 +75,18 @@ public:
       }
 
       mTargetMod = lfoValue * mDepth;
+
+      // Per-16-sample smoothing and SVF coefficient update (1 - 0.99^16 = 0.1485)
+      float currentCutoff =
+          std::max(0.001f, std::min(0.999f, mCutoff + mTargetMod));
+      mSmoothedCutoff += 0.1485f * (currentCutoff - mSmoothedCutoff);
+      mSmoothedRes += 0.1485f * (mResonance - mSmoothedRes);
+
+      float targetFreq = 10.0f * powf(2000.0f, mSmoothedCutoff);
+      targetFreq = std::min(targetFreq, sampleRate * 0.40f);
+      mSvf.setParams(targetFreq, std::max(0.1f, mSmoothedRes * 3.5f),
+                     sampleRate);
     }
-
-    // Per-sample smoothing and filter update
-    float currentCutoff = mCutoff + mTargetMod;
-    currentCutoff = std::max(0.001f, std::min(0.999f, currentCutoff));
-
-    mSmoothedCutoff += 0.01f * (currentCutoff - mSmoothedCutoff);
-    mSmoothedRes += 0.01f * (mResonance - mSmoothedRes);
-
-    float targetFreq = 10.0f * powf(2000.0f, mSmoothedCutoff);
-    targetFreq = std::min(targetFreq, sampleRate * 0.40f);
-
-    mSvf.setParams(targetFreq, std::max(0.1f, mSmoothedRes * 3.5f), sampleRate);
 
     TSvf::Type type =
         (mMode == FilterLfoMode::LowPass) ? TSvf::LowPass : TSvf::HighPass;
@@ -128,6 +127,7 @@ private:
   float mSmoothedCutoff = 0.5f;
   float mSmoothedRes = 0.0f;
   float mTargetMod = 0.0f;
+  float mLastSampleRate = 0.0f;
   uint32_t mControlCounter = 0;
 };
 

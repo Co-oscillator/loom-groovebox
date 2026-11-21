@@ -1,6 +1,7 @@
 #ifndef FLANGER_FX_H
 #define FLANGER_FX_H
 
+#include "../Utils.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -8,57 +9,41 @@
 class FlangerFx {
 public:
   FlangerFx() {
-    mBuffer.resize(44100, 0.0f); // 1 sec buffer
+    mBuffer.resize(2048, 0.0f); // 2048 samples (~42ms @ 48k, >= max 17ms)
   }
 
   float processSample(float input, float sampleRate) {
     if (mMix <= 0.001f)
       return 0.0f; // Return 0 if not active (send effect logic)
-    // Actually, if it's an insert, we might want to return input, but this is a
-    // send bus usually. Wait, current FX are parallel sends. So returning 0
-    // means "no effect signal".
 
     // LFO
     mPhase += mRate / sampleRate;
     if (mPhase >= 1.0f)
-      mPhase -= 1.0f;
+      mPhase -= floorf(mPhase);
 
-    float lfoVal =
-        0.5f * (1.0f + std::sin(2.0f * 3.14159265f * mPhase)); // 0..1
+    float lfoVal = 0.5f * (1.0f + FastSine::get(mPhase)); // 0..1
 
     // Delay Time
-    float minDelay = mBaseDelay;
-    float maxDelay = mBaseDelay + 0.006f;
-    float currentDelay = minDelay + (maxDelay - minDelay) * mDepth * lfoVal;
+    float currentDelay = mBaseDelay + 0.006f * mDepth * lfoVal;
+    float delaySamples = std::clamp(currentDelay * sampleRate, 0.0f, 2046.0f);
 
-    float delaySamples = currentDelay * sampleRate;
-
-    // Read Pointer
+    // Read Pointer (power-of-2 mask)
     float readPos = (float)mWritePos - delaySamples;
-    while (readPos < 0.0f)
-      readPos += mBuffer.size();
-    while (readPos >= mBuffer.size())
-      readPos -= mBuffer.size();
+    if (readPos < 0.0f)
+      readPos += 2048.0f;
 
-    int i0 = (int)readPos;
-    int i1 = i0 + 1;
-    if (i1 >= mBuffer.size())
-      i1 = 0;
-    float frac = readPos - i0;
+    int i0 = static_cast<int>(readPos) & 2047;
+    int i1 = (i0 + 1) & 2047;
+    float frac = readPos - (float)((int)readPos);
 
     float delayed = mBuffer[i0] * (1.0f - frac) + mBuffer[i1] * frac;
 
-    // Feedback
-    float feedback = delayed * mFeedback;
-
-    // Write w/ Saturation to prevent explosion
-    float toWrite = input + std::tanh(feedback);
+    // Write w/ fast saturation to prevent feedback explosion
+    float toWrite = input + fast_tanh(delayed * mFeedback);
     if (std::abs(toWrite) < 1.0e-15f)
       toWrite = 0.0f;
     mBuffer[mWritePos] = toWrite;
-    mWritePos++;
-    if (mWritePos >= mBuffer.size())
-      mWritePos = 0;
+    mWritePos = (mWritePos + 1) & 2047;
 
     return delayed * mMix;
   }

@@ -76,6 +76,18 @@ class ControlSurfaceScreenBuilder(
         return ControlSurfaceGroupBuilder(id, title)
     }
 
+    fun addGroup(group: ControlSurfaceGroupBuilder) {
+        if (!groups.contains(group)) {
+            usedIds.add(group.id)
+            groups.add(group)
+        }
+    }
+
+    fun removeGroup(group: ControlSurfaceGroupBuilder) {
+        groups.remove(group)
+        usedIds.remove(group.id)
+    }
+
     fun snapshot(): List<ControlSurfaceSection> =
         groups.mapNotNull { it.toSection(screen) }
 }
@@ -314,7 +326,7 @@ fun ControlSurfaceGroup(title: String, content: @Composable () -> Unit) {
         content()
     }
     DisposableEffect(screen, group) {
-        if (!screen.groups.contains(group)) screen.groups.add(group)
-        onDispose { screen.groups.remove(group) }
+        screen.addGroup(group)
+        onDispose { screen.removeGroup(group) }
     }
 }

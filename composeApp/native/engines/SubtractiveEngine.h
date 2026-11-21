@@ -603,10 +603,12 @@ private:
     case 170:
     case 171:
     case 172:
-    case 173:
-      drive[mModRouting.yDest - 170] =
-          1.0f + (drive[mModRouting.yDest - 170] - 1.0f) * (1.0f + y * 2.0f);
+    case 173: {
+      const int idx = mModRouting.yDest - 170;
+      float norm = (drive[idx] - 1.0f) * 0.1f;
+      drive[idx] = 1.0f + voiceModClamp01(norm + y) * 10.0f;
       break;
+    }
     case 160:
     case 161:
     case 162:
@@ -632,8 +634,10 @@ private:
         fold[i] = voiceModClamp01(fold[i] + y);
       break;
     case 292:
-      for (int i = 0; i < 3; ++i)
-        drive[i] = 1.0f + (drive[i] - 1.0f) * (1.0f + y * 2.0f);
+      for (int i = 0; i < 3; ++i) {
+        float norm = (drive[i] - 1.0f) * 0.1f;
+        drive[i] = 1.0f + voiceModClamp01(norm + y) * 10.0f;
+      }
       break;
     case 1:
     case 112:

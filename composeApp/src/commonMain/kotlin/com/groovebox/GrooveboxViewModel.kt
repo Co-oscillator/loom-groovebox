@@ -10,11 +10,27 @@ import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
 import com.groovebox.controlsurface.ControlSurfaceController
 import com.groovebox.controlsurface.ControlSurfaceScope
+import kotlin.time.Duration.Companion.seconds
 
 class GrooveboxViewModel(
     private val nativeLib: NativeLib,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
 ) {
+    val telemetry = LiveTelemetry()
+    private var focusedValueJob: Job? = null
+
+    fun setFocusedValue(value: String?) {
+        telemetry.focusedValue = value
+        focusedValueJob?.cancel()
+        if (value != null) {
+            focusedValueJob = scope.launch {
+                delay(3000)
+                if (telemetry.focusedValue == value) {
+                    telemetry.focusedValue = null
+                }
+            }
+        }
+    }
     val midiRouter = MidiRouter(nativeLib) { command ->
         handleMidiCommand(command)
     }
@@ -40,20 +56,20 @@ class GrooveboxViewModel(
                 }
                 target.scope == ControlSurfaceScope.GLOBAL -> {
                     nativeLib.setParameter(-1, target.parameterId, value)
+                    setFocusedValue("${target.label}: ${(value * 100).toInt()}%")
                     state = state.copy(
-                        globalParameters = state.globalParameters + (target.parameterId to value),
-                        focusedValue = "${target.label}: ${(value * 100).toInt()}%"
+                        globalParameters = state.globalParameters + (target.parameterId to value)
                     )
                 }
                 else -> {
                     nativeLib.setParameter(trackIndex, target.parameterId, value)
+                    setFocusedValue("${target.label}: ${(value * 100).toInt()}%")
                     state = state.copy(
                         tracks = state.tracks.mapIndexed { i, track ->
                             if (i == trackIndex) {
                                 track.copy(parameters = track.parameters + (target.parameterId to value))
                             } else track
-                        },
-                        focusedValue = "${target.label}: ${(value * 100).toInt()}%"
+                        }
                     )
                 }
             }
@@ -339,7 +355,7 @@ class GrooveboxViewModel(
      */
     val isUiActive: Boolean
         get() = state.isPlaying ||
-            lastUiActivity.elapsedNow() < kotlin.time.Duration.parse("1s")
+            lastUiActivity.elapsedNow() < 1.seconds
 
     fun pollEngineState() {
         pullTransportState()
@@ -349,6 +365,10 @@ class GrooveboxViewModel(
         nativeLib.setFocusedTrack(focusedTrackIdx)
         
         val cpu = nativeLib.getCpuLoad()
+        if (Math.abs(cpu - telemetry.cpuLoad) > 0.01f) {
+            telemetry.cpuLoad = cpu
+        }
+
         val track = state.tracks[focusedTrackIdx]
         
         var paramsChanged = false
@@ -373,65 +393,61 @@ class GrooveboxViewModel(
         }
         paramPollCounter = (paramPollCounter + 1) % 10
         
-        // Pull real-time track levels for activity indicators
+        // Pull real-time track levels into telemetry without dirtying GrooveboxState
         val levels = nativeLib.getTrackLevels()
-        var levelsChanged = false
-        var activeChanged = false
+        var activeMask = 0
         levels.forEachIndexed { idx, level ->
-            if (Math.abs(level - state.trackLevels.getOrElse(idx) { 0f }) > 0.01f) {
-                levelsChanged = true
-            }
-            val isNowActive = level > 0.01f
-            if (isNowActive != (state.tracks.getOrNull(idx)?.isAudiblyActive ?: false)) {
-                activeChanged = true
+            if (idx < 8 && level > 0.01f) {
+                activeMask = activeMask or (1 shl idx)
             }
         }
-        
-        // Pull active step bits from native for the focused track (Wait-free)
-        val activeBits = nativeLib.getAllStepActiveStates(focusedTrackIdx)
+        if (activeMask != telemetry.trackActiveMask) {
+            telemetry.trackActiveMask = activeMask
+            lastUiActivity = kotlin.time.TimeSource.Monotonic.markNow()
+        }
+
+        val isSamplerChops = track.engineType == EngineType.SAMPLER && (track.parameters[320] ?: 0f) > 0.6f
+        val isMultiTrack = track.engineType == EngineType.FM_DRUM ||
+            track.engineType == EngineType.ANALOG_DRUM ||
+            isSamplerChops
+
+        // Pull active step bits from native only for single-lane tracks
+        val activeBits = if (!isMultiTrack) nativeLib.getAllStepActiveStates(focusedTrackIdx) else null
         var stepsChanged = false
-        activeBits.forEachIndexed { si, active ->
-            if (si < track.steps.size && track.steps[si].active != active) {
-                stepsChanged = true
+        if (activeBits != null) {
+            activeBits.forEachIndexed { si, active ->
+                if (si < track.steps.size && track.steps[si].active != active) {
+                    stepsChanged = true
+                }
             }
         }
         
         // Playhead sync (native is the source of truth while playing)
-        val newStep = if (state.isPlaying) nativeLib.getCurrentStep(focusedTrackIdx, -1) else 0
+        val drumIdx = if (isMultiTrack) track.selectedFmDrumInstrument else -1
+        val newStep = if (state.isPlaying) nativeLib.getCurrentStep(focusedTrackIdx, drumIdx) else 0
         val stepChanged = newStep != state.currentStep
-        // Quantise the CPU readout so a noisy meter cannot recompose the UI on
-        // every poll while nothing is happening.
-        val cpuChanged = Math.abs(cpu - state.cpuLoad) > 0.01f
 
-        if (!paramsChanged && !levelsChanged && !activeChanged &&
-            !stepsChanged && !stepChanged && !cpuChanged) {
-            // Nothing visible changed: keep the same state object so Compose
-            // can skip the whole tree. This is the idle-CPU fast path.
+        if (!paramsChanged && !stepsChanged && !stepChanged) {
             return
         }
         lastUiActivity = kotlin.time.TimeSource.Monotonic.markNow()
         
         state = state.copy(
-            cpuLoad = cpu,
             currentStep = newStep,
-            trackLevels = if (levelsChanged) levels.toList() else state.trackLevels,
-            tracks = state.tracks.mapIndexed { idx, t ->
-                val isNowActive = levels.getOrElse(idx) { 0f } > 0.01f
-                when {
-                    idx == focusedTrackIdx && (paramsChanged || stepsChanged || activeChanged) ->
+            tracks = if (paramsChanged || stepsChanged) {
+                state.tracks.mapIndexed { idx, t ->
+                    if (idx == focusedTrackIdx) {
                         t.copy(
                             parameters = updatedParams ?: t.parameters,
-                            isAudiblyActive = isNowActive,
-                            steps = if (stepsChanged) {
+                            steps = if (stepsChanged && activeBits != null) {
                                 t.steps.mapIndexed { si, step ->
                                     if (si < activeBits.size) step.copy(active = activeBits[si]) else step
                                 }
                             } else t.steps
                         )
-                    t.isAudiblyActive != isNowActive -> t.copy(isAudiblyActive = isNowActive)
-                    else -> t
+                    } else t
                 }
-            }
+            } else state.tracks
         )
     }
 

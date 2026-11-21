@@ -16,7 +16,6 @@
 #include "Sequencer.h"
 #include "engines/AnalogDrumEngine.h"
 #include "engines/AudioInEngine.h"
-#include "engines/AutoPannerFx.h"
 #include "engines/BitcrusherFx.h"
 #include "engines/ChorusFx.h"
 #include "engines/CompressorFx.h"
@@ -517,8 +516,8 @@ public:
     };
     static const int MAX_POLYPHONY = 16;
     ActiveNote mActiveNotes[MAX_POLYPHONY];
-    float panL = 0.707f;
-    float panR = 0.707f;
+    float panL = 1.0f;
+    float panR = 1.0f;
 
     int mPunchCounter = 0; // Frames remaining for punch compression
 
@@ -535,7 +534,7 @@ public:
       bool hasSequence = false;
     };
 
-    std::vector<ChainSlot> chainSlots = std::vector<ChainSlot>(100);
+    std::vector<ChainSlot> chainSlots = std::vector<ChainSlot>(16);
     int currentChainSlot = 0;
     int chainLength = 1;
     bool isChainEnabled = false;
@@ -578,7 +577,6 @@ public:
   DelayFx mDelayFx;
   SlicerFx mSlicerFxL, mSlicerFxR;
   CompressorFx mCompressorFx;
-  FilterLfoFx mFilterLfoFx{FilterLfoMode::LowPass};
 
   // New Effects (Mono per channel)
   ChorusFx mChorusFxL, mChorusFxR;
@@ -627,9 +625,11 @@ public:
   int mModBlockCounter = 0;  // Audio thread only
   bool mIdleGateEnabled = false;
   int mIdleBlocks = 0;       // Consecutive silent blocks (audio thread only)
-  // Feedback buffers for backward-chaining effects (1-sample latency)
-  float mFxFeedbacksL[18] = {0.0f};
-  float mFxFeedbacksR[18] = {0.0f};
+  // Feedback block buffers for backward-chaining effects (1-block latency)
+  float mFxFeedbackBlockL[18][256] = {};
+  float mFxFeedbackBlockR[18][256] = {};
+  uint32_t mFxFeedbackMask = 0;
+  static void updateTrackPan(Track &track, float value);
 
   // v3.1 Block Buffers (pre-allocated to avoid malloc on audio thread)
   std::vector<float> mFxBusBlockL[18];

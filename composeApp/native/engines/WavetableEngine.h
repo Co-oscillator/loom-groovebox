@@ -434,6 +434,8 @@ public:
 
         for (int v_idx = 0; v_idx < mActiveCount; ++v_idx) {
             Voice &v = mVoices[mActiveIndices[v_idx]];
+            if (!v.active)
+                continue;
             bool voiceUpdateMod = updateMod || v.controlCounter < 2;
 
             if (voiceUpdateMod) {
@@ -492,18 +494,18 @@ public:
                 v.modBendFactor = powf(2.0f, voiceBend / 12.0f);
             }
 
-            if (updateEnv) {
+            float env = v.envelope.nextValue();
+            v.filterEnv.nextValue();
+            if (env < 0.0001f && !v.envelope.isActive()) {
+                v.active = false;
+                continue;
+            }
+
+            if (updateEnv || v.controlCounter == 0) {
                 float cutoff = 20.0f + v.modCutoff * v.modCutoff * 18000.0f;
                 cutoff += v.filterEnv.getValue() * v.modEnvAmount * 12000.0f;
                 cutoff = std::max(20.0f, std::min(20000.0f, cutoff));
                 v.svf.setParams(cutoff, 0.7f + v.modResonance * 5.0f, mSampleRate);
-                v.filterEnv.nextValue();
-            }
-
-            float env = v.envelope.nextValue();
-            if (env < 0.0001f && !v.envelope.isActive()) {
-                v.active = false;
-                continue;
             }
 
             float voiceDetune = 1.0f + (v.modDetune * 0.02f);

@@ -41,12 +41,9 @@ static inline float cubicInterpolation(float y0, float y1, float y2, float y3,
 struct FastSine {
   static const int TABLE_SIZE = 2048;
   static const int MASK = TABLE_SIZE - 1;
-  std::vector<float> table;
+  float table[TABLE_SIZE + 1];
 
   FastSine() {
-    table.resize(TABLE_SIZE +
-                 1); // +1 for guard point (no wrapping needed for linear interp
-                     // of last segment if we handle it)
     for (int i = 0; i < TABLE_SIZE; ++i) {
       table[i] = sinf((float)i * 2.0f * (float)M_PI / (float)TABLE_SIZE);
     }

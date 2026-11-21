@@ -142,6 +142,12 @@ public:
   void render(float *left, float *right, int numFrames) {
     if (mMutex && mTsf) {
       std::lock_guard<std::mutex> lock(*mMutex);
+      if (tsf_active_voice_count(mTsf) == 0 && !mEnvelope.isActive() &&
+          mBufferPos >= mBufferFrames) {
+        std::fill(left, left + numFrames, 0.0f);
+        std::fill(right, right + numFrames, 0.0f);
+        return;
+      }
       if (mGlide > 0.001f) {
         float glideTimeSamples = mGlide * mSampleRate * 0.5f;
         float glideAlpha = 1.0f / (glideTimeSamples + 1.0f);

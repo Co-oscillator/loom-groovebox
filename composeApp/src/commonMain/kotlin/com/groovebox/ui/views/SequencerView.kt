@@ -99,8 +99,8 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
 
     val state = viewModel.state
     val onStateChange = viewModel::onStateChange
-    val latestState = state 
-    val latestOnStateChange = onStateChange
+    val latestState by rememberUpdatedState(state)
+    val latestOnStateChange by rememberUpdatedState(onStateChange)
     
     // Ensure we have a valid selection
     val selectedTrackIndex = state.selectedTrackIndex.coerceIn(0, state.tracks.lastIndex)
@@ -745,9 +745,9 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                                             detectTapGestures(
                                                 onTap = {
                                                     val currentState = viewModel.state
-                                                    if (step.isSkipped) return@detectTapGestures
                                                     val currentTrack = currentState.tracks[currentState.selectedTrackIndex]
                                                     val currentStep = if (isMultiTrack) currentTrack.drumSteps[currentTrack.selectedFmDrumInstrument][stepIndex] else currentTrack.steps[stepIndex]
+                                                    if (currentStep.isSkipped) return@detectTapGestures
                                                     val newActive = !currentStep.active
                                                     
                                                     if (isMultiTrack) {
@@ -771,9 +771,10 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                                                 },
                                                 onLongPress = { 
                                                     val currentState = viewModel.state
-                                                    if (step.isSkipped) {
+                                                    val currentTrack = currentState.tracks[currentState.selectedTrackIndex]
+                                                    val currentStep = if (isMultiTrack) currentTrack.drumSteps[currentTrack.selectedFmDrumInstrument][stepIndex] else currentTrack.steps[stepIndex]
+                                                    if (currentStep.isSkipped) {
                                                         // RESTORE STEP
-                                                        val currentTrack = currentState.tracks[currentState.selectedTrackIndex]
                                                         if (isMultiTrack) {
                                                             val instIdx = currentTrack.selectedFmDrumInstrument
                                                             val newDrumSteps = currentTrack.drumSteps.mapIndexed { di, dsteps ->

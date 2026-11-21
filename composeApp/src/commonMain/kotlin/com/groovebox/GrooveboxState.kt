@@ -1,5 +1,14 @@
 package com.groovebox
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+
 enum class EngineType {
     SUBTRACTIVE, FM, SAMPLER, GRANULAR, WAVETABLE, FM_DRUM, ANALOG_DRUM, MIDI, AUDIO_IN, SOUNDFONT
 }
@@ -21,6 +30,7 @@ enum class PadMode { AUTO, SCALES, KEYBOARD, FM_DRUM, ANALOG_DRUM, SLICES, FX }
 enum class PlayLayout { GRID, SPLIT_20_20 }
 
 /** One 20-pad bank in the split performance layout. */
+@Immutable
 data class SplitZone(
     val trackIndex: Int = 0,
     val octave: Int = 0,
@@ -38,6 +48,7 @@ data class SplitZone(
     }
 }
 
+@Immutable
 data class ArpConfig(
     val mode: ArpMode = ArpMode.OFF,
     val octaves: Int = 0, // -3 to +3
@@ -65,6 +76,7 @@ data class ArpConfig(
     }
 }
 
+@Immutable
 data class TrackState(
     val id: Int,
     val volume: Float = 0.25f,
@@ -172,6 +184,7 @@ data class TrackState(
 }
 
 
+@Immutable
 data class StepState(
     val active: Boolean = false,
     val isSkipped: Boolean = false,
@@ -191,6 +204,7 @@ data class StepState(
     }
 }
 
+@Immutable
 data class LfoState(
     val rate: Float = 0.5f, // 0..1 (UI value)
     val depth: Float = 0.5f,
@@ -206,6 +220,7 @@ data class LfoState(
     }
 }
 
+@Immutable
 data class MacroTarget(
     val targetId: Int = -1,
     val targetLabel: String = "None",
@@ -218,12 +233,13 @@ data class MacroTarget(
 }
 
 
+@Immutable
 data class MacroState(
     val label: String = "Macro", 
-    var sourceLabel: String = "None",
-    var sourceType: Int = 0, // 0=None, 1=Strip, 2=Knob, 3=LFO, 4=Envelope
-    var sourceIndex: Int = -1, 
-    var sourceTrackIndex: Int = -1,
+    val sourceLabel: String = "None",
+    val sourceType: Int = 0, // 0=None, 1=Strip, 2=Knob, 3=LFO, 4=Envelope
+    val sourceIndex: Int = -1, 
+    val sourceTrackIndex: Int = -1,
     val targets: List<MacroTarget> = List(3) { MacroTarget() },
     val value: Float = 0.0f
 ) : java.io.Serializable {
@@ -232,6 +248,7 @@ data class MacroState(
     }
 }
 
+@Immutable
 data class RoutingConnection(
     val id: String = java.util.UUID.randomUUID().toString(),
     val source: Int, // ModSource Enum Int
@@ -244,6 +261,7 @@ data class RoutingConnection(
     }
 }
 
+@Immutable
 data class StripRouting(
     val stripIndex: Int,
     val parameterName: String = "None",
@@ -257,6 +275,7 @@ data class StripRouting(
     }
 }
 
+@Immutable
 data class GrooveboxState(
     val tracks: List<TrackState> = List(8) { i -> 
         val defaultEngine = when(i) {
@@ -393,3 +412,12 @@ data class GrooveboxState(
         private const val serialVersionUID = 1L
     }
 }
+
+@Stable
+class LiveTelemetry {
+    var cpuLoad by mutableFloatStateOf(0f)
+    var focusedValue by mutableStateOf<String?>(null)
+    var trackActiveMask by mutableIntStateOf(0)
+}
+
+val LocalLiveTelemetry = staticCompositionLocalOf<LiveTelemetry?> { null }

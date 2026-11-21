@@ -1,6 +1,7 @@
 #ifndef GALACTIC_REVERB_H
 #define GALACTIC_REVERB_H
 
+#include "../Utils.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -179,9 +180,9 @@ public:
 
     // Modulation
     mModPhase += 0.0001f + mModDepth * 0.001f;
-    if (mModPhase > 1.0f)
+    if (mModPhase >= 1.0f)
       mModPhase -= 1.0f;
-    float mod = 15.0f * (0.5f + 0.5f * sinf(mModPhase * 2.0f * 3.14159f));
+    float mod = 15.0f * (0.5f + 0.5f * FastSine::get(mModPhase));
 
     // Right branch feedback into Left loop
     float readR = mDelayAfterAPR.read(
@@ -309,11 +310,12 @@ public:
 
   // Parameter Setters
   void setSize(float v) {
+    mRawSize = std::clamp(v, 0.0f, 1.0f);
     // Modify delays or decay time
-    mDecay = 0.3f + v * 0.69f;
+    mDecay = 0.3f + mRawSize * 0.69f;
     // If Space (type 3), reduce max feedback to 70%
     if (mType == 3)
-      mDecay = 0.3f + v * 0.4f; // Max 0.7
+      mDecay = 0.3f + mRawSize * 0.4f; // Max 0.7
   }
 
   void setSampleRate(float sr) { mSampleRate = sr; }
@@ -332,8 +334,8 @@ public:
     } else {
       mFeedback = 0.6f; // Others (was 0.3)
     }
-    // Re-trigger size update to clamp decay
-    setSize(mDecay);
+    // Re-trigger size update to clamp decay using raw size (no compounding)
+    setSize(mRawSize);
   }
 
   // Standard interface
@@ -351,6 +353,7 @@ public:
 private:
   float mSampleRate = 48000.0f;
   float mFeedback = 0.6f; // Cross-feedback gain, bumped for lushness
+  float mRawSize = 0.5f;  // Normalized [0..1] user size parameter
   float mDecay = 0.5f;    // Recirculation gain
   float mDamp = 0.5f;
   float mModDepth = 0.1f;

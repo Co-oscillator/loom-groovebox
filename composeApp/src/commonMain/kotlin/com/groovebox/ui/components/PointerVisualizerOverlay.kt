@@ -19,31 +19,29 @@ fun PointerVisualizerOverlay(
     enabled: Boolean,
     content: @Composable () -> Unit
 ) {
-    var touchPoints by remember { mutableStateOf<Map<Long, Offset>>(emptyMap()) }
+    if (!enabled) {
+        content()
+        return
+    }
+
+    val touchPoints = remember { mutableStateMapOf<Long, Offset>() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (enabled) Modifier.pointerHoverIcon(BlankPointerIcon) else Modifier
-            )
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            .pointerHoverIcon(BlankPointerIcon)
+            .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val newPoints = touchPoints.toMutableMap()
-                        
                         event.changes.forEach { change ->
                             if (change.pressed) {
-                                newPoints[change.id.value] = change.position
+                                if (touchPoints[change.id.value] != change.position) {
+                                    touchPoints[change.id.value] = change.position
+                                }
                             } else {
-                                newPoints.remove(change.id.value)
+                                touchPoints.remove(change.id.value)
                             }
-                        }
-                        
-                        if (newPoints != touchPoints) {
-                            touchPoints = newPoints
                         }
                     }
                 }
@@ -51,8 +49,7 @@ fun PointerVisualizerOverlay(
     ) {
         content()
 
-        if (enabled) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             touchPoints.values.forEach { position ->
                 // Draw a glowing circle at the touch point
                 drawCircle(
@@ -74,5 +71,4 @@ fun PointerVisualizerOverlay(
             }
         }
     }
-}
 }

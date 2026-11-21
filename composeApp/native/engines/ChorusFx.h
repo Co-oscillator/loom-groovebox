@@ -1,29 +1,33 @@
 #ifndef CHORUS_FX_H
 #define CHORUS_FX_H
 
+#include "../Utils.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 class ChorusFx {
 public:
-  ChorusFx(int maxDelay = 4096) { mBuffer.resize(maxDelay, 0.0f); }
+  ChorusFx(int maxDelay = 4096) {
+    int pow2 = 1;
+    while (pow2 < maxDelay)
+      pow2 <<= 1;
+    mBuffer.resize(pow2, 0.0f);
+    mMask = pow2 - 1;
+  }
 
   void setRate(float v) { mRate = v; }
   void setDepth(float v) { mDepth = v; }
   void setMix(float v) { mMix = v; }
   void setVoices(float v) {
-    mVoices = 1 + (int)(v * 6.0f); // 1 to 7 voices
+    mVoices = std::clamp(1 + (int)(v * 6.0f), 1, 7); // 1 to 7 voices
   }
 
   void setParameters(float rate, float depth, float mix, int voices) {
     mRate = rate;
     mDepth = depth;
     mMix = mix;
-    mVoices = voices;
-    if (mVoices < 1)
-      mVoices = 1;
-    if (mVoices > 7)
-      mVoices = 7;
+    mVoices = std::clamp(voices, 1, 7);
   }
 
   void clear() {
@@ -34,23 +38,20 @@ public:
   }
 
   float processSample(float input, float sampleRate) {
-    mPhase += (2.0f * M_PI * mRate) / sampleRate;
-    if (mPhase > 2.0f * M_PI)
-      mPhase -= 2.0f * M_PI;
+    mPhase += mRate / sampleRate;
+    if (mPhase >= 1.0f)
+      mPhase -= floorf(mPhase);
 
     float wetSignal = 0.0f;
-    // Spread voices across phase
-    float phaseOffsetStep = (2.0f * M_PI) / (float)mVoices;
+    const float phaseOffsetStep = 1.0f / (float)mVoices;
+    const float srMs = sampleRate * 0.001f;
+    const float depthMs = mDepth * 15.0f;
 
     for (int v = 0; v < mVoices; ++v) {
       float vPhase = mPhase + (v * phaseOffsetStep);
-      // Modulate delay time between 10ms and 30ms with offset per voice
-      // Enhanced Depth: modulate slightly wider
       float delaySamples =
-          (25.0f + sinf(vPhase) * mDepth * 15.0f) * (sampleRate / 1000.0f);
-
-      float tap = getInterpolatedTap(delaySamples);
-      wetSignal += tap;
+          (25.0f + FastSine::get(vPhase) * depthMs) * srMs;
+      wetSignal += getInterpolatedTap(delaySamples);
     }
 
     // Normalize wet signal
@@ -61,12 +62,12 @@ public:
     wetSignal = wetSignal - mHpState;
 
     // Character: Warmth (Saturation on Wet)
-    wetSignal = std::tanh(wetSignal * 1.5f);
+    wetSignal = fast_tanh(wetSignal * 1.5f);
 
     mBuffer[mWritePos] = input;
-    mWritePos = (mWritePos + 1) % mBuffer.size();
+    mWritePos = (mWritePos + 1) & mMask;
 
-    return std::tanh(wetSignal) * mMix; // Wet Only for Parallel Mix
+    return fast_tanh(wetSignal) * mMix; // Wet Only for Parallel Mix
   }
 
   void processBlock(float *inOut, int numFrames, float sampleRate) {
@@ -81,20 +82,24 @@ public:
 
 private:
   float getInterpolatedTap(float delaySamples) {
+    float bufSize = (float)mBuffer.size();
+    float maxDelay = bufSize - 2.0f;
+    if (delaySamples < 0.0f)
+      delaySamples = 0.0f;
+    if (delaySamples > maxDelay)
+      delaySamples = maxDelay;
     float readPos = (float)mWritePos - delaySamples;
-    while (readPos < 0)
-      readPos += mBuffer.size();
-    while (readPos >= mBuffer.size())
-      readPos -= mBuffer.size();
-
-    int i1 = (int)readPos;
-    int i2 = (i1 + 1) % mBuffer.size();
-    float frac = readPos - i1;
+    if (readPos < 0.0f)
+      readPos += bufSize;
+    int i1 = ((int)readPos) & mMask;
+    int i2 = (i1 + 1) & mMask;
+    float frac = readPos - (float)((int)readPos);
 
     return mBuffer[i1] * (1.0f - frac) + mBuffer[i2] * frac;
   }
 
   std::vector<float> mBuffer;
+  int mMask = 4095;
   int mWritePos = 0;
   float mPhase = 0.0f;
   float mRate = 1.0f;

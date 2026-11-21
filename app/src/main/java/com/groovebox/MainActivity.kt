@@ -54,9 +54,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,6 +104,8 @@ import com.groovebox.ui.components.EngineIcon
 import com.groovebox.ui.theme.getEngineColor
 import com.groovebox.ui.LocalFocusedValue
 import com.groovebox.ui.LocalFocusedSetter
+import com.groovebox.LocalLiveTelemetry
+import com.groovebox.LiveTelemetry
 import com.groovebox.ui.LocalPlatformInfo
 import com.groovebox.ui.PlatformInfo
 import com.groovebox.ui.views.MixerView
@@ -125,6 +129,7 @@ class MainActivity : ComponentActivity() {
     private var splashScreenStatus by mutableStateOf("Initializing...")
     private lateinit var viewModel: GrooveboxViewModel
     private val heldKeys = mutableSetOf<Int>()
+    private val persistenceExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
 
     private var mediaProjectionManager: MediaProjectionManager? = null
@@ -249,9 +254,6 @@ class MainActivity : ComponentActivity() {
                 val prefs = getSharedPreferences("GrooveboxPrefs", Context.MODE_PRIVATE)
                 val crashedLastLaunch = prefs.getBoolean("crashed_on_launch", false)
                 prefs.edit().putBoolean("crashed_on_launch", true).apply()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    prefs.edit().putBoolean("crashed_on_launch", false).apply()
-                }, 10000)
 
                 var loadedState: GrooveboxState? = null
                 if (crashedLastLaunch) {
@@ -268,9 +270,9 @@ class MainActivity : ComponentActivity() {
                         loadedState = if (initProject == null) {
                             val fresh = createInitialState()
                             PersistenceManager.saveProject(fresh, "Init.gbx")
-                            fresh
+                            lastSession ?: fresh
                         } else {
-                            initProject ?: lastSession
+                            lastSession ?: initProject
                         }
                     } catch (e: Exception) {
                         e.printStackTrace()
@@ -304,6 +306,7 @@ class MainActivity : ComponentActivity() {
 
                 withContext(Dispatchers.Main) { splashScreenStatus = "Starting Audio Streams..." }
                 nativeLib.start()
+                prefs.edit().putBoolean("crashed_on_launch", false).apply()
 
                 withContext(Dispatchers.Main) { splashScreenStatus = "Finalizing..." }
                 val initialTracks = finalState.tracks.mapIndexed { i, t ->
@@ -312,7 +315,8 @@ class MainActivity : ComponentActivity() {
                 finalState = finalState.copy(tracks = initialTracks)
 
                 withContext(Dispatchers.Main) {
-                    grooveboxState = finalState
+                    viewModel.sanitizeAndSetState(finalState)
+                    grooveboxState = viewModel.state
                 }
             } catch (e: Throwable) {
                 Log.e("Groovebox", "FATAL: Background init failed: ${e.message}", e)
@@ -409,8 +413,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Ensure audio engine is explicitly resumed/started if it was closed or suspended
-        nativeLib.start()
+        // Ensure audio engine is explicitly resumed/started only after init completes
+        if (isNativeInitialized) nativeLib.start()
         // A permission granted from system settings while we were paused should
         // become visible without reopening the pairing dialog.
         if (this::midiManager.isInitialized) midiManager.refreshBlePermissionState()
@@ -421,7 +425,10 @@ class MainActivity : ComponentActivity() {
         // A runtime permission dialog pauses the activity before the background
         // initialisation has assigned viewModel, so this can run very early.
         if (this::viewModel.isInitialized) {
-            PersistenceManager.saveProject(viewModel.state, "last_session.gbx")
+            val snapshot = viewModel.state
+            persistenceExecutor.execute {
+                PersistenceManager.saveProject(snapshot, "last_session.gbx")
+            }
         }
     }
 
@@ -452,6 +459,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         nativeLib.stop()
         if (this::midiManager.isInitialized) midiManager.close()
+        persistenceExecutor.shutdown()
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
@@ -656,12 +664,11 @@ fun MainScreen(
 ) {
     val state = viewModel.state
     val fm1SurfaceVisible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
-    
-    var localFocusedValue by remember { mutableStateOf<String?>(null) }
-    
+
     CompositionLocalProvider(
-        LocalFocusedValue provides localFocusedValue,
-        LocalFocusedSetter provides { localFocusedValue = it },
+        LocalFocusedValue provides null,
+        LocalFocusedSetter provides viewModel::setFocusedValue,
+        LocalLiveTelemetry provides viewModel.telemetry,
         LocalControlSurfaceController provides viewModel.controlSurface
     ) {
         // Wrap children in provider
@@ -839,18 +846,19 @@ fun MainScreen(
                 val drumIdx = if (isDrum) currentTrack.selectedFmDrumInstrument else -1
                 val stepNum = nativeLib.getCurrentStep(latestState.selectedTrackIndex, drumIdx)
                 
-                // Poll for activity on ALL tracks for the mixer icons
-                val activeMasks = (0 until 8).map { i -> nativeLib.getActiveNoteMask(i) != 0L }
-                val tracksChanged = activeMasks.zip(latestState.tracks).any { (active, track) -> active != track.isAudiblyActive }
+                // Poll for activity on ALL tracks for the mixer icons into telemetry
+                var activeMask = 0
+                for (i in 0 until 8) {
+                    if (nativeLib.getActiveNoteMask(i) != 0L) {
+                        activeMask = activeMask or (1 shl i)
+                    }
+                }
+                if (activeMask != viewModel.telemetry.trackActiveMask) {
+                    viewModel.telemetry.trackActiveMask = activeMask
+                }
 
-                if (stepNum != latestState.currentStep || tracksChanged) {
-                    latestOnStateChange(latestState.copy(
-                        currentStep = stepNum,
-                        tracks = latestState.tracks.mapIndexed { i, t ->
-                            if (t.isAudiblyActive != activeMasks[i]) t.copy(isAudiblyActive = activeMasks[i])
-                            else t
-                        }
-                    ))
+                if (stepNum != latestState.currentStep) {
+                    latestOnStateChange(latestState.copy(currentStep = stepNum))
                 }
                 kotlinx.coroutines.delay(50)
             }
@@ -987,20 +995,6 @@ fun MainScreen(
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(androidx.compose.ui.graphics.RectangleShape)
-                .then(
-                    if (state.isRecording && (state.selectedTab == 0 || state.selectedTab == 1 || state.selectedTab == 2 || state.selectedTab == 3)) {
-                        val infiniteTransition = rememberInfiniteTransition()
-                        val alpha by infiniteTransition.animateFloat(
-                            initialValue = 0.1f,
-                            targetValue = 0.5f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(500, easing = LinearEasing),
-                                repeatMode = RepeatMode.Reverse
-                            )
-                        )
-                        Modifier.border(4.dp, Color.Red.copy(alpha = alpha))
-                    } else Modifier
-                )
         ) {
             when (state.selectedTab) {
                 0 -> PlayingScreen(
@@ -1026,30 +1020,15 @@ fun MainScreen(
                 )
             }
 
+            // Parameter Value Display (Top Right)
+            FocusedValueBadge(
+                telemetry = LocalLiveTelemetry.current,
+                isPhone = LocalConfiguration.current.screenWidthDp < 600,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
 
-
-            // Parameter Value Display (Bottom Right)
-            val displayValue = localFocusedValue ?: state.focusedValue
-            // Auto-clear focusedValue after 3 seconds
-            LaunchedEffect(state.focusedValue) {
-                if (state.focusedValue != null) {
-                    kotlinx.coroutines.delay(3000)
-                    onStateChange(state.copy(focusedValue = null))
-                }
-            }
-            val isPhone = LocalConfiguration.current.screenWidthDp < 600
-            displayValue?.let { valStr ->
-                Text(
-                    text = valStr,
-                    style = if (isPhone) MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold) 
-                            else MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd) // Moved to Top
-                        .padding(12.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+            if (state.isRecording && (state.selectedTab == 0 || state.selectedTab == 1 || state.selectedTab == 2 || state.selectedTab == 3)) {
+                RecordingBorderOverlay()
             }
             
             // MIDI Learn Banner
@@ -1499,5 +1478,44 @@ private fun CpuMonitor(nativeLib: NativeLib, isPlaying: Boolean, modifier: Modif
         // Fixed width plus its own layer: a meter tick then only re-records
         // this small node instead of the whole window.
         modifier = modifier.width(64.dp).graphicsLayer()
+    )
+}
+
+@Composable
+private fun RecordingBorderOverlay() {
+    val infiniteTransition = rememberInfiniteTransition()
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.1f,
+        targetValue = 0.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        )
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(Color.Red.copy(alpha = alpha), style = Stroke(width = 4.dp.toPx()))
+            }
+    )
+}
+
+@Composable
+private fun FocusedValueBadge(
+    telemetry: LiveTelemetry? = null,
+    isPhone: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val valStr = telemetry?.focusedValue ?: return
+    Text(
+        text = valStr,
+        style = if (isPhone) MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                else MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+        color = Color.White,
+        modifier = modifier
+            .padding(12.dp)
+            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     )
 }

@@ -19,6 +19,7 @@ public:
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     float m1 = 0.0f, m2 = 0.0f; // state
     float g = 0.0f, k = 0.0f, A = 1.0f, d = 0.0f;
+    float lastSampleRate = 0.0f;
     bool dirty = true;
 
     Band(float f = 1000.0f, float q = 0.707f, float g_db = 0.0f)
@@ -33,9 +34,11 @@ public:
     }
 
     void updateCoefficients(float sampleRate) {
-      if (!dirty) return;
-      if (sampleRate <= 0.0f) return;
-      
+      if (!dirty && sampleRate == lastSampleRate)
+        return;
+      if (sampleRate <= 0.0f)
+        return;
+
       // Limit frequency to avoid tangent explosion
       float freq = std::max(10.0f, std::min(frequency, sampleRate * 0.45f));
       g = std::tan((float)M_PI * freq / sampleRate);
@@ -43,7 +46,8 @@ public:
       A = std::pow(10.0f, gain / 40.0f); // Square root of linear gain
       float denom = 1.0f + g * (g + k);
       d = (denom != 0.0f) ? 1.0f / denom : 0.0f;
-      
+
+      lastSampleRate = sampleRate;
       dirty = false;
     }
   };
@@ -90,13 +94,25 @@ public:
   }
 
   void processBlock(float *inOut, int numFrames, float sampleRate) {
+    if (sampleRate <= 0.0f)
+      return;
     // Update all coefficients once per block
     for (int i = 0; i < 5; ++i) {
       mBands[i].updateCoefficients(sampleRate);
     }
-    
+
+    const float dryMix = 1.0f - mMix;
     for (int i = 0; i < numFrames; ++i) {
-      inOut[i] = processSample(inOut[i], sampleRate);
+      float input = inOut[i];
+      if (!std::isfinite(input)) {
+        inOut[i] = 0.0f;
+        continue;
+      }
+      float out = input;
+      for (int b = 0; b < 5; ++b) {
+        out = processBand(b, out, sampleRate);
+      }
+      inOut[i] = input * dryMix + out * mMix;
     }
   }
 

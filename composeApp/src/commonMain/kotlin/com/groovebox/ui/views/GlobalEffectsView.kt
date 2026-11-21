@@ -33,6 +33,7 @@ import com.groovebox.GrooveboxState
 import com.groovebox.NativeLib
 import com.groovebox.ui.components.Knob
 import com.groovebox.ui.components.VerticalSlider
+import com.groovebox.ui.LocalFocusedSetter
 import com.groovebox.controlsurface.ControlSurfaceGroup
 import com.groovebox.controlsurface.ControlSurfaceScreen
 import com.groovebox.controlsurface.ControlSurfaceScreenBuilder
@@ -504,6 +505,7 @@ fun SlicerKnob(
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = LocalFocusedSetter.current
     
     val isActive = (latestState.globalParameters[activeParamId] ?: 0.0f) > 0.5f
     
@@ -536,6 +538,7 @@ fun Pedal(
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = LocalFocusedSetter.current
     
     val track = latestState.tracks[latestState.selectedTrackIndex]
     val sendLevel = track.fxSends.getOrNull(fxIdx) ?: 0.0f
@@ -688,6 +691,7 @@ fun GlobalKnob(
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
+    val localFocusedSetter = LocalFocusedSetter.current
     
     val globalValue = latestState.globalParameters[parameterId] ?: initialValue
     Knob(
@@ -721,16 +725,16 @@ fun GlobalKnob(
                         })
                     } else track
                 }
+                localFocusedSetter(String.format("%s: %.2f", label.uppercase(), newVal))
                 latestOnStateChange(latestState.copy(
-                    tracks = newTracks, 
-                    globalParameters = latestState.globalParameters + (parameterId to newVal), 
-                    focusedValue = String.format("%s: %.2f", label.uppercase(), newVal)
+                    tracks = newTracks,
+                    globalParameters = latestState.globalParameters + (parameterId to newVal)
                 ))
             } else {
                 // Standard Global Update
+                localFocusedSetter(String.format("%s: %.2f", label.uppercase(), newVal))
                 latestOnStateChange(latestState.copy(
-                    globalParameters = latestState.globalParameters + (parameterId to newVal),
-                    focusedValue = String.format("%s: %.2f", label.uppercase(), newVal)
+                    globalParameters = latestState.globalParameters + (parameterId to newVal)
                 ))
             }
         },

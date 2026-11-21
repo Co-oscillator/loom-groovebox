@@ -431,11 +431,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetArpConfig(
           static_cast<jbooleanArray>(env->GetObjectArrayElement(rhythms, i));
       std::vector<bool> rowVec;
       if (rowArr) {
-        JniBoolArrayView rowView(env, rowArr);
-        if (rowView.valid()) {
-          rowVec.reserve(rowView.size());
-          for (int j = 0; j < rowView.size(); ++j)
-            rowVec.push_back(rowView.data()[j] != JNI_FALSE);
+        {
+          JniBoolArrayView rowView(env, rowArr);
+          if (rowView.valid()) {
+            rowVec.reserve(rowView.size());
+            for (int j = 0; j < rowView.size(); ++j)
+              rowVec.push_back(rowView.data()[j] != JNI_FALSE);
+          }
         }
         env->DeleteLocalRef(rowArr);
       }

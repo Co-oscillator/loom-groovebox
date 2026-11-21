@@ -31,9 +31,18 @@
 -keep class com.groovebox.PadMode { *; }
 -keep class com.groovebox.PlayLayout { *; }
 -keep class com.groovebox.ScaleType { *; }
+-keep class com.groovebox.midi.MidiDeviceInfo { *; }
+-keep class com.groovebox.midi.MidiDeviceConfig { *; }
+-keep class com.groovebox.midi.MidiHardwarePreset { *; }
 -keep class com.groovebox.midi.MidiSettings { *; }
--keep class com.groovebox.midi.MidiDeviceSettings { *; }
 -keep class com.groovebox.persistence.** { *; }
+-keep class kotlin.collections.EmptyList { *; }
+-keep class kotlin.collections.EmptyMap { *; }
+-keep class kotlin.collections.EmptySet { *; }
+-keep class kotlin.collections.builders.SerializedCollection { *; }
+-keep class kotlin.collections.builders.SerializedMap { *; }
+-keep class kotlin.Pair { *; }
+-keepnames class * implements java.io.Serializable
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;
     private static final java.io.ObjectStreamField[] serialPersistentFields;

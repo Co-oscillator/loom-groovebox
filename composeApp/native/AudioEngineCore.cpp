@@ -55,6 +55,9 @@ AudioEngineCore::AudioEngineCore() {
   mSampleRate = 48000.0; // Default to common Android rate
   mBpm = 120.0f;
   mPatternLength = 64;
+  for (int i = 0; i < 8; ++i) {
+    mTrackCurrentStep[i].store(0, std::memory_order_relaxed);
+  }
   setupTracks();
   for (int i = 0; i < 18; ++i) {
     mFxChainDest[i] = -1;
@@ -513,9 +516,6 @@ void AudioEngineCore::triggerNoteLocked(int trackIndex, int note, int velocity,
     Track &track = mTracks[trackIndex];
     if (track.isDisabled)
       return;
-    if (!isSequencerTrigger) {
-      LOGD("ManualTrigger T%d Note=%d Vel=%d", trackIndex, note, velocity);
-    }
 
     if (track.engineType == 7) {
       enqueueMidiEvent(0x90, track.midiOutChannel - 1, note, velocity,
@@ -555,22 +555,7 @@ void AudioEngineCore::triggerNoteLocked(int trackIndex, int note, int velocity,
       }
     }
 
-    // Check for "Tie" (Sustain across steps)
-    if (isSequencerTrigger) {
-      static int trigLog = 0;
-      if (trigLog++ % 50 == 0 ||
-          trackIndex == 1) { // ALWAYS log FM (T1) for now
-        float samplesPerStep = (15.0f * mSampleRate.load(std::memory_order_relaxed)) / std::max(1.0f, mBpm.load(std::memory_order_relaxed));
-        float effectiveMultiplier = std::max(0.01f, track.mClockMultiplier);
-        float trackSamplesPerStep = samplesPerStep / effectiveMultiplier;
-        LOGD(
-                            "SeqTrigger T%d Note=%d SPS=%.2f Multi=%.2f "
-                            "Gate=%.2f Bank=%d Punch=%d",
-                            trackIndex, note, trackSamplesPerStep,
-                            effectiveMultiplier, gate,
-                            track.selectedFmDrumInstrument, punch);
-      }
-    } else {
+    if (!isSequencerTrigger) {
       // Recording Logic Fix: Avoid duplicate notes if one is already recording
       // for this pitch
       if (mIsRecording) {
@@ -854,14 +839,10 @@ void AudioEngineCore::updateEngineParameter(int trackIndex, int parameterId,
   // Global Parameters (trackIndex = -1)
   if (trackIndex == -1) {
     // Global FX Mix Levels (3000+)
-    if (parameterId >= 3000 && parameterId < 3015) {
+    if (parameterId >= 3000 && parameterId < 3018) {
       int fxIdx = parameterId - 3000;
       mFxMixLevels[fxIdx] = value;
-      // CRITICAL: Persist Mix Levels to Track 0
-      if (mTracks.size() > 0)
-        mTracks[0].parameters[parameterId] = value;
-      // NO RETURN: Let it fall through if needed (though global might not need
-      // fallthrough if track 0 is updated directly)
+      return;
     }
   }
 
@@ -1285,7 +1266,8 @@ void AudioEngineCore::processCommands() {
       releaseNoteLocked(cmd.trackIndex, cmd.data1, false);
       break;
     case AudioCommand::PARAM_SET:
-      if (cmd.trackIndex >= 0 && cmd.trackIndex < (int)mTracks.size()) {
+      if (cmd.trackIndex >= 0 && cmd.trackIndex < (int)mTracks.size() &&
+          cmd.data1 >= 0 && cmd.data1 < 2500) {
         mTracks[cmd.trackIndex].parameters[cmd.data1] = cmd.value;
         mTracks[cmd.trackIndex].appliedParameters[cmd.data1] = cmd.value;
         mTracks[cmd.trackIndex].mParametersDirty = true;
@@ -1727,19 +1709,19 @@ void AudioEngineCore::updateGlobalParameter(int parameterId, float value) {
                           0.75f,     1.5f,     3.0f,    6.0f};
         float rates3[] = {0.1f, 0.2f, 0.4f, 0.8f, 1.6f, 3.2f, 6.4f, 12.8f};
         if (subId == 0) {
-          int idx = static_cast<int>(value * 7.99f);
+          int idx = std::clamp(static_cast<int>(value * 7.99f), 0, 7);
           mSlicerFxL.setRate1(rates1[idx]);
           mSlicerFxR.setRate1(rates1[idx]);
           mSlicerFxL.setActive1(true);
           mSlicerFxR.setActive1(true);
         } else if (subId == 1) {
-          int idx = static_cast<int>(value * 7.99f);
+          int idx = std::clamp(static_cast<int>(value * 7.99f), 0, 7);
           mSlicerFxL.setRate2(rates2[idx]);
           mSlicerFxR.setRate2(rates2[idx]);
           mSlicerFxL.setActive2(true);
           mSlicerFxR.setActive2(true);
         } else if (subId == 2) {
-          int idx = static_cast<int>(value * 7.99f);
+          int idx = std::clamp(static_cast<int>(value * 7.99f), 0, 7);
           mSlicerFxL.setRate3(rates3[idx]);
           mSlicerFxR.setRate3(rates3[idx]);
           mSlicerFxL.setActive3(true);
@@ -1995,12 +1977,14 @@ void AudioEngineCore::releaseNoteLocked(int trackIndex, int note,
             if (gate > 64.0f)
               gate = 64.0f; // Max 64 steps in v2.2.1
 
-            if (it->drumIdx >= 0 && it->drumIdx < 8) {
-              track.drumSequencers[it->drumIdx]
-                  .getStepsMutable()[it->stepIndex]
-                  .gate = gate;
-            } else {
-              track.sequencer.getStepsMutable()[it->stepIndex].gate = gate;
+            if (it->stepIndex >= 0 && it->stepIndex < 64) {
+              if (it->drumIdx >= 0 && it->drumIdx < 16) {
+                track.drumSequencers[it->drumIdx]
+                    .getStepsMutable()[it->stepIndex]
+                    .gate = gate;
+              } else {
+                track.sequencer.getStepsMutable()[it->stepIndex].gate = gate;
+              }
             }
             it = track.mRecordingNotes.erase(it);
           } else {
@@ -2124,10 +2108,8 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
             safetyCounter++;
 
             bool looped = track.sequencer.advance();
-            mTrackCurrentStep[t].store(track.sequencer.getCurrentStepIndex());
-            for (int d = 0; d < 16; ++d) {
-              mTrackCurrentDrumStep[t][d].store(track.drumSequencers[d].getCurrentStepIndex());
-            }
+            mTrackCurrentStep[t].store(track.sequencer.getCurrentStepIndex(),
+                                       std::memory_order_relaxed);
 
             // Apply SWING: even steps are longer, odd steps are shorter
             // mSwing range is -0.23 to +0.23
@@ -2260,6 +2242,7 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
                     for (auto const &lock : s.parameterLocks) {
                       int pid = lock.first;
                       float val = lock.second;
+                      if (pid < 0 || pid >= 2500) continue;
                       track.appliedParameters[pid] = val;
                       if (firstNoteOffset > 0.001) {
                         track.mPendingParams.push_back(
@@ -2370,6 +2353,7 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
                         for (auto const &lock : ds.parameterLocks) {
                           int pid = lock.first;
                           float val = lock.second;
+                          if (pid < 0 || pid >= 2500) continue;
                           track.appliedParameters[pid] = val;
                           if (firstNoteOffset > 0.001) {
                             track.mPendingParams.push_back(
@@ -2377,6 +2361,18 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
                                  firstNoteOffset * trackSamplesPerStep});
                           } else {
                             updateEngineParameter(t, pid, val, true);
+                          }
+                          if (track.mActivePLockCount < 32) {
+                            bool alreadyTracked = false;
+                            for (int k = 0; k < track.mActivePLockCount; ++k) {
+                              if (track.mActivePLocks[k] == pid) {
+                                alreadyTracked = true;
+                                break;
+                              }
+                            }
+                            if (!alreadyTracked) {
+                              track.mActivePLocks[track.mActivePLockCount++] = pid;
+                            }
                           }
                         }
                       }
@@ -2486,7 +2482,8 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
     }
 
     // Push to recorder (Sampler/Granular) - PRE-ALLOCATED v3.1.37
-    if (mIsRecordingSample && mRecordingTrackIndex != -1) {
+    if (mIsRecordingSample && mRecordingTrackIndex >= 0 &&
+        mRecordingTrackIndex < (int)mTracks.size()) {
       auto &recTrack = mTracks[mRecordingTrackIndex];
       int recCount = std::min((int)framesToDo, 1024);
 
@@ -2523,25 +2520,9 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
       mCpuLoad * 0.95f + (elapsed / (numFrames / (float)mSampleRate)) * 0.05f;
 
   static int logCounter = 0;
-  static float maxPeak = 0.0f;
-
-  float currentPeak = 0.0f;
-  for (int i = 0; i < numFrames * numChannels; ++i) {
-    float a = std::abs(output[i]);
-    if (a > currentPeak)
-      currentPeak = a;
-  }
-  if (currentPeak > maxPeak)
-    maxPeak = currentPeak;
-
   if (++logCounter > 187) { // ~Once per second at 48k/256
     logCounter = 0;
-    int activeTracks = 0;
-    for (const auto &tr : mTracks)
-      if (tr.isActive)
-        activeTracks++;
-
-    // v3.0: Periodic voice count reconciliation (self-heal any drift)
+    // Periodic voice count reconciliation (self-heal any drift) without RT I/O
     int actualVoiceCount = 0;
     for (const auto &tr : mTracks) {
       for (int v = 0; v < Track::MAX_POLYPHONY; ++v) {
@@ -2549,26 +2530,9 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
           actualVoiceCount++;
       }
     }
-    if (mGlobalVoiceCount != actualVoiceCount) {
-      LOGD("VoiceCount DRIFT: reported=%d actual=%d — correcting",
-           mGlobalVoiceCount.load(), actualVoiceCount);
-      mGlobalVoiceCount = actualVoiceCount;
+    if (mGlobalVoiceCount.load(std::memory_order_relaxed) != actualVoiceCount) {
+      mGlobalVoiceCount.store(actualVoiceCount, std::memory_order_relaxed);
     }
-
-    LOGD("AudioEngineCore Stats: ActiveTracks=%d, Voices=%d, MasterVol=%.2f, "
-         "SampleRate=%.1f, "
-         "BlockPeak=%.4f, MaxPeak=%.4f",
-         activeTracks, mGlobalVoiceCount.load(), mMasterVolume.load(std::memory_order_relaxed), (float)mSampleRate, currentPeak, maxPeak);
-
-    // Extra debug: track states
-    for (int t = 0; t < 8; ++t) {
-      if (mTracks[t].isActive || mTracks[t].smoothedVolume > 0.01f) {
-        LOGD("  T%d: Active=%s, SmVol=%.2f, Engine=%d, GainRed=%.2f", t,
-             mTracks[t].isActive ? "YES" : "NO", mTracks[t].smoothedVolume,
-             mTracks[t].engineType, mTracks[t].gainReduction);
-      }
-    }
-    maxPeak = 0.0f; // Reset max peak every second
   }
 
   // Throttle UI synchronization: Update snapshot only every 4th callback
@@ -2648,8 +2612,8 @@ void AudioEngineCore::setStep(int trackIndex, int stepIndex, bool active,
 void AudioEngineCore::getFxSends(int trackIndex, float *dest) {
   // v3.1.27: Lock-free atomic access
   if (trackIndex >= 0 && trackIndex < (int)mTracks.size()) {
-    for (int i = 0; i < 17; ++i) {
-      dest[i] = mTracks[trackIndex].fxSends[i].load();
+    for (int i = 0; i < 18; ++i) {
+      dest[i] = mTracks[trackIndex].fxSends[i].load(std::memory_order_relaxed);
     }
   }
 }
@@ -2657,8 +2621,8 @@ void AudioEngineCore::getFxSends(int trackIndex, float *dest) {
 void AudioEngineCore::getFxMix(int trackIndex, float *dest) {
   // v3.1.27: Lock-free atomic access
   if (trackIndex >= 0 && trackIndex < (int)mTracks.size()) {
-    for (int i = 0; i < 17; ++i) {
-      dest[i] = mTracks[trackIndex].fxMix[i].load();
+    for (int i = 0; i < 18; ++i) {
+      dest[i] = mTracks[trackIndex].fxMix[i].load(std::memory_order_relaxed);
     }
   }
 }
@@ -3045,13 +3009,15 @@ void AudioEngineCore::setIsRecording(bool isRecording) {
 
 void AudioEngineCore::jumpToStep(int stepIndex) {
   std::lock_guard<std::recursive_mutex> lock(mLock);
-  mGlobalStepIndex = stepIndex % mPatternLength.load(std::memory_order_relaxed);
+  int patLen = std::max(1, mPatternLength.load(std::memory_order_relaxed));
+  int wrapped = ((stepIndex % patLen) + patLen) % patLen;
+  mGlobalStepIndex = wrapped;
 
   for (auto &track : mTracks) {
     track.mStepCountdown = 0.0; // Force immediate trigger on next block
-    track.sequencer.jumpToStep(mGlobalStepIndex);
+    track.sequencer.jumpToStep(wrapped);
     for (int i = 0; i < 16; ++i) {
-      track.drumSequencers[i].jumpToStep(mGlobalStepIndex);
+      track.drumSequencers[i].jumpToStep(wrapped);
     }
   }
   mSampleCount.store(mSamplesPerStep.load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -3667,9 +3633,9 @@ void AudioEngineCore::setMacroSource(int macroIndex, int sourceType,
 }
 
 void AudioEngineCore::setFxChain(int sourceFx, int destFx) {
-  if (sourceFx < 0 || sourceFx >= 17)
+  if (sourceFx < 0 || sourceFx >= 18)
     return;
-  if (destFx < -1 || destFx >= 17)
+  if (destFx < -1 || destFx >= 18)
     return;
   std::lock_guard<std::recursive_mutex> lock(mLock);
   mFxChainDest[sourceFx] = destFx;
@@ -4215,7 +4181,11 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
         
         // Sidechain source collection
         if (t == mSidechainSourceTrack) {
-          if (mSidechainSourceDrumIdx == -1 || track.mDrumLastTriggeredNote[mSidechainSourceDrumIdx] != -1) {
+          bool drumValid = (mSidechainSourceDrumIdx == -1) ||
+                           (mSidechainSourceDrumIdx >= 0 &&
+                            mSidechainSourceDrumIdx < 16 &&
+                            track.mDrumLastTriggeredNote[mSidechainSourceDrumIdx] != -1);
+          if (drumValid) {
             for (int i_fx = 0; i_fx < safeNumFrames; ++i_fx) {
               sidechain_arr[i_fx] = (trackBlockL[i_fx] + trackBlockR[i_fx]) * 0.5f * (startVol + (volStep * (float)i_fx));
             }
@@ -4435,7 +4405,7 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
     const float fadeTarget = fxOn(5) ? 1.0f : 0.0f;
     const float fadeStep =
         (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
-    if (dest >= 0 && dest < 17) {
+    if (dest >= 0 && dest < 18) {
       for(int i=0; i<safeNumFrames; ++i) {
         const float fade = fadeStart + fadeStep * (float)i;
         mFxBusBlockL[dest][i] += dL[i] * mFxMixLevels[5] * fade;
@@ -4462,7 +4432,7 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
     const float fadeTarget = fxOn(6) ? 1.0f : 0.0f;
     const float fadeStep =
         (fadeTarget - fadeStart) / (float)std::max(1, safeNumFrames - 1);
-    if (dest >= 0 && dest < 17) {
+    if (dest >= 0 && dest < 18) {
       for(int i=0; i<safeNumFrames; ++i) {
         const float fade = fadeStart + fadeStep * (float)i;
         mFxBusBlockL[dest][i] += rL[i] * mFxMixLevels[6] * fade;
@@ -4852,7 +4822,7 @@ void AudioEngineCore::setSlices(int trackIndex, const std::vector<int> &starts, 
 }
 
 void AudioEngineCore::getFxChain(int *destination) {
-  for (int i = 0; i < 17; ++i)
+  for (int i = 0; i < 18; ++i)
     destination[i] = mFxChainDest[i];
 }
 

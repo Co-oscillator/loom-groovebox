@@ -1,6 +1,7 @@
 #ifndef OCTAVER_FX_H
 #define OCTAVER_FX_H
 
+#include "../Utils.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -47,31 +48,34 @@ public:
 
     auto processVoice = [&](float ratio, float &phase,
                             float &windowPhase) -> float {
+      const float windowSize = 2048.0f; // ~46ms
+      const int bufMask = 8191;
+
       float drift = 1.0f - ratio;
       phase += drift;
-
-      const float windowSize = 2048.0f; // ~46ms
+      if (phase < 0.0f || phase >= windowSize) {
+        phase = std::fmod(phase, windowSize);
+        if (phase < 0.0f)
+          phase += windowSize;
+      }
 
       auto getGrain = [&](float p) -> float {
-        while (p < 0.0f)
-          p += windowSize;
-        while (p >= windowSize)
+        if (p >= windowSize)
           p -= windowSize;
+        if (p < 0.0f)
+          p += windowSize;
 
-        float delay = p;
-        float rPos = (float)mWritePos - delay;
-        while (rPos < 0.0f)
-          rPos += mBuffer.size();
-        while (rPos >= mBuffer.size())
-          rPos -= mBuffer.size();
+        float rPos = (float)mWritePos - p;
+        if (rPos < 0.0f)
+          rPos += 8192.0f;
 
-        int i0 = (int)rPos;
-        int i1 = (i0 + 1) % mBuffer.size();
-        float f = rPos - i0;
+        int i0 = static_cast<int>(rPos) & bufMask;
+        int i1 = (i0 + 1) & bufMask;
+        float f = rPos - std::floor(rPos);
         float samp = mBuffer[i0] * (1.0f - f) + mBuffer[i1] * f;
 
         // Triangular Window
-        float win = 1.0f - std::abs(2.0f * (p / windowSize) - 1.0f);
+        float win = 1.0f - std::abs(2.0f * (p * (1.0f / windowSize)) - 1.0f);
         return samp * win;
       };
 

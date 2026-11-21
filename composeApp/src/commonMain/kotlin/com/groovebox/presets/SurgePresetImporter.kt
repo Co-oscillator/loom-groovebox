@@ -15,33 +15,40 @@ import kotlin.math.pow
  *  - osc params are normalised 0..1
  */
 object SurgePresetImporter {
+    private const val MAX_PATCH_BYTES = 5 * 1024 * 1024
+    private val META_TAG_REGEX = Regex("""<meta\b([^>]*)/?>""")
+    private val PARAM_TAG_REGEX = Regex("""<([A-Za-z0-9_]+)([^>]*)/?>""")
+    private val ATTR_REGEX = Regex("""([A-Za-z0-9_]+)="([^"]*)"""")
 
     fun looksLikeSurge(text: String): Boolean =
         text.contains("<patch") && text.contains("<parameters>")
 
     fun looksLikeSurge(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty() || bytes.size > MAX_PATCH_BYTES) return false
         val head = String(bytes.copyOfRange(0, minOf(bytes.size, 4)), Charsets.ISO_8859_1)
         return head == "CcnK" || indexOf(bytes, "<?xml".toByteArray()) >= 0
     }
 
     fun import(bytes: ByteArray, targetEngine: String): LoomPreset? {
         if (targetEngine != PresetEngine.WAVETABLE) return null
+        if (bytes.isEmpty() || bytes.size > MAX_PATCH_BYTES) return null
         val start = indexOf(bytes, "<?xml".toByteArray())
         if (start < 0) return null
         val endTag = "</patch>".toByteArray()
         val end = indexOf(bytes, endTag, start)
-        val sliceEnd = if (end >= 0) end + endTag.size else bytes.size
-        val xml = String(bytes.copyOfRange(start, sliceEnd), Charsets.UTF_8)
-        return importXml(xml, targetEngine)
+        val sliceEnd = if (end >= start) end + endTag.size else bytes.size
+        val xml = String(bytes, start, sliceEnd - start, Charsets.UTF_8)
+        return runCatching { importXml(xml, targetEngine) }.getOrNull()
     }
 
     fun import(text: String, targetEngine: String): LoomPreset? {
         if (targetEngine != PresetEngine.WAVETABLE) return null
+        if (text.length > MAX_PATCH_BYTES) return null
         val start = text.indexOf("<?xml")
         if (start < 0) return null
-        val end = text.indexOf("</patch>")
-        val xml = if (end >= 0) text.substring(start, end + "</patch>".length) else text.substring(start)
-        return importXml(xml, targetEngine)
+        val end = text.indexOf("</patch>", start)
+        val xml = if (end >= start) text.substring(start, end + "</patch>".length) else text.substring(start)
+        return runCatching { importXml(xml, targetEngine) }.getOrNull()
     }
 
     private fun importXml(xml: String, targetEngine: String): LoomPreset? {
@@ -140,16 +147,17 @@ object SurgePresetImporter {
     // -- parsing ---------------------------------------------------------
 
     private fun parseMeta(xml: String): Map<String, String> {
-        val metaTag = Regex("""<meta\b([^>]*)/?>""").find(xml)?.groupValues?.getOrNull(1) ?: return emptyMap()
+        val metaTag = META_TAG_REGEX.find(xml)?.groupValues?.getOrNull(1) ?: return emptyMap()
         return attributes(metaTag)
     }
 
     private fun parseParameters(xml: String): Map<String, Float> {
         val result = HashMap<String, Float>()
-        val tagRegex = Regex("""<([A-Za-z0-9_]+)(\s[^>]*?)/?>""")
-        for (match in tagRegex.findAll(xml)) {
-            val attrs = attributes(match.groupValues[2])
-            val value = attrs["value"]?.toFloatOrNull() ?: continue
+        for (match in PARAM_TAG_REGEX.findAll(xml)) {
+            val attrsText = match.groupValues[2]
+            if (attrsText.isEmpty() || !attrsText[0].isWhitespace()) continue
+            val attrs = attributes(attrsText)
+            val value = attrs["value"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: continue
             if (!attrs.containsKey("type")) continue
             result[match.groupValues[1]] = value
         }
@@ -157,8 +165,7 @@ object SurgePresetImporter {
     }
 
     private fun attributes(text: String): Map<String, String> {
-        val regex = Regex("""([A-Za-z0-9_]+)="([^"]*)"""")
-        return regex.findAll(text).associate {
+        return ATTR_REGEX.findAll(text).associate {
             it.groupValues[1] to decodeEntities(it.groupValues[2])
         }
     }

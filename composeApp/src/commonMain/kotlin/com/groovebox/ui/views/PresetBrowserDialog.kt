@@ -223,7 +223,11 @@ fun PresetBrowserDialog(
                 state = state,
                 onFileSelected = { path ->
                     val file = File(path)
-                    val bytes = runCatching { file.readBytes() }.getOrNull()
+                    val maxImportBytes = 5L * 1024L * 1024L
+                    val bytes = runCatching {
+                        if (!file.isFile || file.length() > maxImportBytes) null
+                        else file.readBytes()
+                    }.getOrNull()
                     val text = bytes?.toString(Charsets.UTF_8)
                     if (bytes == null || text == null) {
                         platformShowMessage("Could not read ${file.name}")
@@ -279,11 +283,15 @@ fun PresetBrowserDialog(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val exported = PresetApplier.exportTrack(trackIndex, state, exportName.trim())
+                            val cleanName = File(exportName.trim()).name
+                                .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                                .trim('.', ' ')
+                                .ifBlank { "preset" }
+                            val exported = PresetApplier.exportTrack(trackIndex, state, cleanName)
                             if (exported == null) {
                                 platformShowMessage("This engine cannot be exported")
                             } else {
-                                val file = File(presetDir, exportName.trim().ifBlank { "preset" } + ".loom.json")
+                                val file = File(presetDir, "$cleanName.loom.json")
                                 if (PresetCodec.save(file, exported)) {
                                     platformShowMessage("Saved ${file.name}")
                                 } else {

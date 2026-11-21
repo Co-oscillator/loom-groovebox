@@ -40,36 +40,45 @@ inline void writeWav(const std::string &path, const std::vector<float> &data,
   if (!file.is_open())
     return;
 
-  uint32_t dataSize = data.size() * sizeof(int16_t);
-  uint32_t sliceDataSize = sizeof(uint32_t) + slices.size() * sizeof(float);
-  uint32_t sliceChunkSize = 8 + sliceDataSize; // Header (8) + Content
+  uint32_t safeSampleRate = static_cast<uint32_t>(std::max(1, sampleRate));
+  uint16_t safeChannels = static_cast<uint16_t>(std::max(1, numChannels));
+  uint32_t dataSize = static_cast<uint32_t>(data.size() * sizeof(int16_t));
+  uint32_t sliceDataSize =
+      static_cast<uint32_t>(sizeof(uint32_t) + slices.size() * sizeof(float));
+  uint32_t sliceChunkSize = slices.empty() ? 0 : (8 + sliceDataSize);
 
   WavHeader header;
-  header.numChannels = (uint16_t)numChannels;
-  header.sampleRate = (uint32_t)sampleRate;
+  header.numChannels = safeChannels;
+  header.sampleRate = safeSampleRate;
   header.bitsPerSample = 16;
-  header.byteRate = sampleRate * numChannels * 2;
-  header.blockAlign = numChannels * 2;
+  header.byteRate = safeSampleRate * safeChannels * 2;
+  header.blockAlign = safeChannels * 2;
   header.dataSize = dataSize;
   header.fileSize = 36 + dataSize + sliceChunkSize;
 
-  file.write(reinterpret_cast<char *>(&header), sizeof(WavHeader));
+  file.write(reinterpret_cast<const char *>(&header), sizeof(WavHeader));
 
-  // Write Audio Data (Convert Float to Int16)
-  for (float sample : data) {
-    float clamped = std::max(-1.0f, std::min(1.0f, sample));
-    int16_t s = static_cast<int16_t>(clamped * 32767.0f);
-    file.write(reinterpret_cast<char *>(&s), sizeof(int16_t));
+  // Buffered float -> int16 write
+  constexpr size_t kChunkSamples = 4096;
+  int16_t pcmBuf[kChunkSamples];
+  size_t offset = 0;
+  while (offset < data.size()) {
+    size_t count = std::min(kChunkSamples, data.size() - offset);
+    for (size_t i = 0; i < count; ++i) {
+      float clamped = std::max(-1.0f, std::min(1.0f, data[offset + i]));
+      pcmBuf[i] = static_cast<int16_t>(clamped * 32767.0f);
+    }
+    file.write(reinterpret_cast<const char *>(pcmBuf), count * sizeof(int16_t));
+    offset += count;
   }
 
-  // Write Slice Chunk
   if (!slices.empty()) {
     SliceChunk sc;
     sc.size = sliceDataSize;
-    sc.numSlices = (uint32_t)slices.size();
+    sc.numSlices = static_cast<uint32_t>(slices.size());
     file.write(sc.id, 4);
-    file.write(reinterpret_cast<char *>(&sc.size), 4);
-    file.write(reinterpret_cast<char *>(&sc.numSlices), 4);
+    file.write(reinterpret_cast<const char *>(&sc.size), 4);
+    file.write(reinterpret_cast<const char *>(&sc.numSlices), 4);
     file.write(reinterpret_cast<const char *>(slices.data()),
                slices.size() * sizeof(float));
   }
@@ -80,91 +89,169 @@ inline void writeWav(const std::string &path, const std::vector<float> &data,
 inline bool loadWav(const std::string &path, std::vector<float> &outData,
                     int &outSampleRate, int &outNumChannels,
                     std::vector<float> &outSlices) {
+  outData.clear();
+  outSlices.clear();
   std::ifstream file(path, std::ios::binary);
   if (!file.is_open())
     return false;
 
-  WavHeader header;
-  file.read(reinterpret_cast<char *>(&header), sizeof(WavHeader));
+  char riffHeader[12];
+  if (!file.read(riffHeader, 12))
+    return false;
 
-  if (std::strncmp(header.riff, "RIFF", 4) != 0 ||
-      std::strncmp(header.wave, "WAVE", 4) != 0) {
+  if (std::strncmp(riffHeader, "RIFF", 4) != 0 ||
+      std::strncmp(riffHeader + 8, "WAVE", 4) != 0) {
     return false;
   }
 
-  outSampleRate = header.sampleRate;
-  outNumChannels = header.numChannels;
+  constexpr uint32_t kMaxChunkBytes = 256u * 1024u * 1024u;
+  constexpr uint32_t kMaxSlices = 4096u;
 
-  // Skip chunks until 'data'
-  // Simplified parser (assumes standard structure logic, but robust enough to
-  // skip junk) Wait, the header struct assumes fixed layout, which is dangerous
-  // if 'fmt ' is larger or extra chunks exist before 'data'. Let's rewrite
-  // strictly to parse chunks.
-
-  file.seekg(12, std::ios::beg); // Skip RIFF WAVE
-
-  uint32_t chunkId, chunkSize;
+  uint32_t chunkId = 0, chunkSize = 0;
+  bool foundFmt = false;
   bool foundData = false;
-  int audioFormat = 1;
+  uint16_t audioFormat = 1;
+  uint16_t bitsPerSample = 16;
 
-  // Need to loop chunks
-  while (file.read(reinterpret_cast<char *>(&chunkId), 4)) {
-    file.read(reinterpret_cast<char *>(&chunkSize), 4);
-
-    // Check chunk type (Need endianness handling? Android is Little Endian
-    // usually. WAV is Little Endian.) 'fmt ' = 0x20746D66 'data' = 0x61746164
-    // 'slce' = 0x65636C73
+  while (file.read(reinterpret_cast<char *>(&chunkId), 4) &&
+         file.read(reinterpret_cast<char *>(&chunkSize), 4)) {
+    if (chunkSize > kMaxChunkBytes)
+      return false;
 
     char id[5];
     std::memcpy(id, &chunkId, 4);
     id[4] = '\0';
 
     if (std::strncmp(id, "fmt ", 4) == 0) {
-      // Read format details if needed, but we rely on simple PCM
       if (chunkSize >= 16) {
-        uint16_t fmtTag, channels, bits;
-        uint32_t sRate;
+        uint16_t fmtTag = 0, channels = 0, bits = 0;
+        uint32_t sRate = 0;
+        uint16_t blockAlign = 0;
+        uint32_t byteRate = 0;
         file.read(reinterpret_cast<char *>(&fmtTag), 2);
         file.read(reinterpret_cast<char *>(&channels), 2);
         file.read(reinterpret_cast<char *>(&sRate), 4);
-        file.ignore(6); // ByteRate, BlockAlign
+        file.read(reinterpret_cast<char *>(&byteRate), 4);
+        file.read(reinterpret_cast<char *>(&blockAlign), 2);
         file.read(reinterpret_cast<char *>(&bits), 2);
-        file.ignore(chunkSize - 16);
-
-        outNumChannels = channels;
-        outSampleRate = sRate;
+        if (!file)
+          return false;
+        if (fmtTag == 0xFFFE && chunkSize >= 26) {
+          file.ignore(8); // cbSize (2), validBits (2), channelMask (4)
+          uint16_t subFmt = 0;
+          file.read(reinterpret_cast<char *>(&subFmt), 2);
+          if (!file)
+            return false;
+          fmtTag = subFmt;
+          if (chunkSize > 26)
+            file.ignore(chunkSize - 26);
+        } else if (chunkSize > 16) {
+          file.ignore(chunkSize - 16);
+        }
         if (fmtTag != 1 && fmtTag != 3)
-          return false; // Only PCM or IEEE Float
+          return false;
+        if (channels == 0 || sRate == 0)
+          return false;
+
+        outNumChannels = static_cast<int>(channels);
+        outSampleRate = static_cast<int>(sRate);
         audioFormat = fmtTag;
+        bitsPerSample = bits;
+        foundFmt = true;
       } else {
         file.ignore(chunkSize);
       }
     } else if (std::strncmp(id, "data", 4) == 0) {
-      foundData = true;
-      if (audioFormat == 1) { // PCM (Int16)
-        int numSamples = chunkSize / 2;
-        outData.resize(numSamples);
-        for (int i = 0; i < numSamples; ++i) {
-          int16_t s;
-          file.read(reinterpret_cast<char *>(&s), 2);
-          outData[i] = s / 32767.0f;
+      if (!foundFmt) {
+        file.ignore(chunkSize);
+      } else {
+        foundData = true;
+        if (audioFormat == 1 && bitsPerSample == 8) {
+          size_t numSamples = chunkSize;
+          outData.resize(numSamples);
+          std::vector<uint8_t> raw(numSamples);
+          if (!file.read(reinterpret_cast<char *>(raw.data()), chunkSize))
+            return false;
+          for (size_t i = 0; i < numSamples; ++i) {
+            outData[i] = (static_cast<int>(raw[i]) - 128) / 128.0f;
+          }
+        } else if (audioFormat == 1 && bitsPerSample == 16) {
+          size_t numSamples = chunkSize / 2;
+          outData.resize(numSamples);
+          std::vector<int16_t> raw(numSamples);
+          if (!file.read(reinterpret_cast<char *>(raw.data()), numSamples * 2))
+            return false;
+          if (chunkSize & 1)
+            file.ignore(1); // consume remaining odd byte within data chunkSize
+          for (size_t i = 0; i < numSamples; ++i) {
+            outData[i] = static_cast<float>(raw[i]) / 32768.0f;
+          }
+        } else if (audioFormat == 1 && bitsPerSample == 24) {
+          size_t numSamples = chunkSize / 3;
+          outData.resize(numSamples);
+          std::vector<uint8_t> raw(numSamples * 3);
+          if (!file.read(reinterpret_cast<char *>(raw.data()), numSamples * 3))
+            return false;
+          size_t rem = chunkSize - numSamples * 3;
+          if (rem > 0)
+            file.ignore(rem);
+          for (size_t i = 0; i < numSamples; ++i) {
+            int32_t v = (static_cast<int32_t>(raw[i * 3]) << 8) |
+                        (static_cast<int32_t>(raw[i * 3 + 1]) << 16) |
+                        (static_cast<int32_t>(raw[i * 3 + 2]) << 24);
+            outData[i] = static_cast<float>(v >> 8) / 8388608.0f;
+          }
+        } else if (audioFormat == 1 && bitsPerSample == 32) {
+          size_t numSamples = chunkSize / 4;
+          outData.resize(numSamples);
+          std::vector<int32_t> raw(numSamples);
+          if (!file.read(reinterpret_cast<char *>(raw.data()), numSamples * 4))
+            return false;
+          size_t rem = chunkSize - numSamples * 4;
+          if (rem > 0)
+            file.ignore(rem);
+          for (size_t i = 0; i < numSamples; ++i) {
+            outData[i] = static_cast<float>(raw[i]) / 2147483648.0f;
+          }
+        } else if (audioFormat == 3 && bitsPerSample == 32) {
+          size_t numSamples = chunkSize / 4;
+          outData.resize(numSamples);
+          if (!file.read(reinterpret_cast<char *>(outData.data()),
+                         numSamples * 4))
+            return false;
+          size_t rem = chunkSize - numSamples * 4;
+          if (rem > 0)
+            file.ignore(rem);
+        } else {
+          return false;
         }
-      } else if (audioFormat == 3) { // IEEE Float
-        int numSamples = chunkSize / 4;
-        outData.resize(numSamples);
-        file.read(reinterpret_cast<char *>(outData.data()), chunkSize);
       }
-      // Handle odd padding byte if size is odd? WAV standard says alignment to
-      // 2 bytes, but chunk size tells truth. data chunk logic usually end of
-      // stream for simple files, but metadata can follow.
     } else if (std::strncmp(id, "slce", 4) == 0) {
-      uint32_t numSlices;
-      file.read(reinterpret_cast<char *>(&numSlices), 4);
-      outSlices.resize(numSlices);
-      file.read(reinterpret_cast<char *>(outSlices.data()),
-                numSlices * sizeof(float));
+      if (chunkSize >= 4) {
+        uint32_t numSlices = 0;
+        if (!file.read(reinterpret_cast<char *>(&numSlices), 4))
+          return false;
+        uint32_t maxByChunk = (chunkSize - 4) / sizeof(float);
+        uint32_t safeSlices = std::min({numSlices, maxByChunk, kMaxSlices});
+        outSlices.resize(safeSlices);
+        if (safeSlices > 0 &&
+            !file.read(reinterpret_cast<char *>(outSlices.data()),
+                       safeSlices * sizeof(float)))
+          return false;
+        uint32_t consumed = 4 + safeSlices * static_cast<uint32_t>(sizeof(float));
+        if (chunkSize > consumed)
+          file.ignore(chunkSize - consumed);
+      } else {
+        file.ignore(chunkSize);
+      }
     } else {
       file.ignore(chunkSize);
+    }
+
+    if (!file)
+      break;
+    if (chunkSize & 1) {
+      file.ignore(1);
     }
   }
   return foundData;

@@ -433,22 +433,10 @@ class GrooveboxViewModel(
                 }
             }
         )
-        
-        // Sync waveform if on Sampler/Granular and recording or focused
-        if (track.engineType == EngineType.SAMPLER || track.engineType == EngineType.GRANULAR) {
-            pullWaveform(focusedTrackIdx)
-        }
-
     }
 
     fun pullWaveform(trackIdx: Int) {
-        val waveform = nativeLib.getWaveform(trackIdx)
-        if (waveform != null) {
-            // We don't store waveform in state directly usually, it's often a separate Flow or managed by the screen
-            // But if we want to ensure visual preview, we might need a way to pass it.
-            // For now, let's assume the screen calls nativeLib.getWaveform directly or we add a waveform field to TrackState if needed.
-            // Actually, looking at SamplerScreen, it might be using a local state.
-        }
+        // Waveform preview is managed by the screen on demand
     }
 
 

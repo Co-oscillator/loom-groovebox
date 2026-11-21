@@ -334,9 +334,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetArpConfig(
         if (rowArr) {
           jsize len = env->GetArrayLength(rowArr);
           jboolean *elems = env->GetBooleanArrayElements(rowArr, nullptr);
-          for (int j = 0; j < len; ++j)
-            rowVec.push_back(elems[j]);
-          env->ReleaseBooleanArrayElements(rowArr, elems, JNI_ABORT);
+          if (elems) {
+            for (int j = 0; j < len; ++j)
+              rowVec.push_back(elems[j]);
+            env->ReleaseBooleanArrayElements(rowArr, elems, JNI_ABORT);
+          }
+          env->DeleteLocalRef(rowArr);
         }
         rhythmVecs.push_back(rowVec);
       }
@@ -346,18 +349,22 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetArpConfig(
     if (sequence != nullptr) {
       jsize len = env->GetArrayLength(sequence);
       jint *elems = env->GetIntArrayElements(sequence, nullptr);
-      for (int i = 0; i < len; ++i)
-        seqVec.push_back(elems[i]);
-      env->ReleaseIntArrayElements(sequence, elems, JNI_ABORT);
+      if (elems) {
+        for (int i = 0; i < len; ++i)
+          seqVec.push_back(elems[i]);
+        env->ReleaseIntArrayElements(sequence, elems, JNI_ABORT);
+      }
     }
 
     std::vector<float> gateVec;
     if (gate_lengths != nullptr) {
       jsize len = env->GetArrayLength(gate_lengths);
       jfloat *elems = env->GetFloatArrayElements(gate_lengths, nullptr);
-      for (int i = 0; i < len; ++i)
-        gateVec.push_back(elems[i]);
-      env->ReleaseFloatArrayElements(gate_lengths, elems, JNI_ABORT);
+      if (elems) {
+        for (int i = 0; i < len; ++i)
+          gateVec.push_back(elems[i]);
+        env->ReleaseFloatArrayElements(gate_lengths, elems, JNI_ABORT);
+      }
     }
 
     engine->getCore().setArpConfig(track_index, mode, octaves, inversion, is_latched,
@@ -468,10 +475,11 @@ extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_groovebox_NativeLib_nGetFxSends(JNIEnv *env, jobject thiz,
                                         jint track_index) {
   if (engine) {
-    float buffer[17];
+    float buffer[18] = {};
     engine->getCore().getFxSends(track_index, buffer);
-    jfloatArray result = env->NewFloatArray(17);
-    env->SetFloatArrayRegion(result, 0, 17, buffer);
+    jfloatArray result = env->NewFloatArray(18);
+    if (result)
+      env->SetFloatArrayRegion(result, 0, 18, buffer);
     return result;
   }
   return env->NewFloatArray(0);
@@ -480,10 +488,11 @@ Java_com_groovebox_NativeLib_nGetFxSends(JNIEnv *env, jobject thiz,
 extern "C" JNIEXPORT jfloatArray JNICALL Java_com_groovebox_NativeLib_nGetFxMix(
     JNIEnv *env, jobject thiz, jint track_index) {
   if (engine) {
-    float buffer[17];
+    float buffer[18] = {};
     engine->getCore().getFxMix(track_index, buffer);
-    jfloatArray result = env->NewFloatArray(17);
-    env->SetFloatArrayRegion(result, 0, 17, buffer);
+    jfloatArray result = env->NewFloatArray(18);
+    if (result)
+      env->SetFloatArrayRegion(result, 0, 18, buffer);
     return result;
   }
   return env->NewFloatArray(0);
@@ -492,18 +501,19 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_groovebox_NativeLib_nGetFxMix(
 extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetSlices(
     JNIEnv *env, jobject thiz, jint track_index, jintArray starts,
     jintArray ends) {
-  if (engine) {
+  if (engine && starts != nullptr && ends != nullptr) {
+    jsize startLen = env->GetArrayLength(starts);
+    jsize endLen = env->GetArrayLength(ends);
+    jsize len = std::min(startLen, endLen);
     jint *pStarts = env->GetIntArrayElements(starts, nullptr);
     jint *pEnds = env->GetIntArrayElements(ends, nullptr);
-    jsize len = env->GetArrayLength(starts);
-
-    std::vector<int> vStarts(pStarts, pStarts + len);
-    std::vector<int> vEnds(pEnds, pEnds + len);
-
-    engine->getCore().setSlices(track_index, vStarts, vEnds);
-
-    env->ReleaseIntArrayElements(starts, pStarts, JNI_ABORT);
-    env->ReleaseIntArrayElements(ends, pEnds, JNI_ABORT);
+    if (pStarts && pEnds && len > 0) {
+      std::vector<int> vStarts(pStarts, pStarts + len);
+      std::vector<int> vEnds(pEnds, pEnds + len);
+      engine->getCore().setSlices(track_index, vStarts, vEnds);
+    }
+    if (pStarts) env->ReleaseIntArrayElements(starts, pStarts, JNI_ABORT);
+    if (pEnds) env->ReleaseIntArrayElements(ends, pEnds, JNI_ABORT);
   }
 }
 
@@ -1028,13 +1038,26 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetTrackSolo(
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_groovebox_NativeLib_nGetFxChain(JNIEnv *env, jobject thiz) {
   if (engine) {
-    int chain[17];
+    int chain[18] = {};
     engine->getCore().getFxChain(chain); // Copies mFxChainDest to chain
-    jintArray result = env->NewIntArray(17);
-    env->SetIntArrayRegion(result, 0, 17, chain);
+    jintArray result = env->NewIntArray(18);
+    if (result)
+      env->SetIntArrayRegion(result, 0, 18, chain);
     return result;
   }
   return env->NewIntArray(0);
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_groovebox_NativeLib_nGetTrackLevels(JNIEnv *env, jobject thiz) {
+  jfloatArray result = env->NewFloatArray(8);
+  if (!result) return nullptr;
+  float levels[8] = {};
+  if (engine) {
+    engine->getCore().getTrackLevels(levels);
+  }
+  env->SetFloatArrayRegion(result, 0, 8, levels);
+  return result;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetSlicePosition(
@@ -1070,10 +1093,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetChainSlot(
   if (!engine || steps == nullptr)
     return;
 
-  jsize len = env->GetArrayLength(steps);
-  std::vector<Step> stepVec;
-
   jclass stepClass = env->FindClass("com/groovebox/StepState");
+  if (!stepClass || env->ExceptionCheck()) { env->ExceptionClear(); return; }
   jfieldID activeField = env->GetFieldID(stepClass, "active", "Z");
   jfieldID notesField = env->GetFieldID(stepClass, "notes", "Ljava/util/List;");
   jfieldID velocityField = env->GetFieldID(stepClass, "velocity", "F");
@@ -1085,15 +1106,29 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetChainSlot(
   jfieldID subStepField = env->GetFieldID(stepClass, "subStepOffset", "F");
 
   jclass listClass = env->FindClass("java/util/List");
-  jmethodID sizeMethod = env->GetMethodID(listClass, "size", "()I");
-  jmethodID getMethod =
-      env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;");
+  jmethodID sizeMethod = listClass ? env->GetMethodID(listClass, "size", "()I") : nullptr;
+  jmethodID getMethod = listClass ? env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;") : nullptr;
 
   jclass integerClass = env->FindClass("java/lang/Integer");
-  jmethodID intValueMethod = env->GetMethodID(integerClass, "intValue", "()I");
+  jmethodID intValueMethod = integerClass ? env->GetMethodID(integerClass, "intValue", "()I") : nullptr;
+
+  if (!activeField || !notesField || !velocityField || !ratchetField || !punchField ||
+      !probabilityField || !gateField || !skippedField || !subStepField ||
+      !sizeMethod || !getMethod || !intValueMethod || env->ExceptionCheck()) {
+    env->ExceptionClear();
+    if (stepClass) env->DeleteLocalRef(stepClass);
+    if (listClass) env->DeleteLocalRef(listClass);
+    if (integerClass) env->DeleteLocalRef(integerClass);
+    return;
+  }
+
+  jsize len = env->GetArrayLength(steps);
+  std::vector<Step> stepVec;
+  stepVec.reserve(len);
 
   for (int i = 0; i < len; ++i) {
     jobject stepObj = env->GetObjectArrayElement(steps, i);
+    if (!stepObj) continue;
     Step s;
     s.active = env->GetBooleanField(stepObj, activeField);
     s.isSkipped = env->GetBooleanField(stepObj, skippedField);
@@ -1105,20 +1140,35 @@ extern "C" JNIEXPORT void JNICALL Java_com_groovebox_NativeLib_nSetChainSlot(
     jobject notesList = env->GetObjectField(stepObj, notesField);
     if (notesList) {
       int listSize = env->CallIntMethod(notesList, sizeMethod);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        listSize = 0;
+      }
       float subStep = env->GetFloatField(stepObj, subStepField);
       float vel = env->GetFloatField(stepObj, velocityField);
 
       for (int j = 0; j < listSize; ++j) {
         jobject intObj = env->CallObjectMethod(notesList, getMethod, j);
-        int note = env->CallIntMethod(intObj, intValueMethod);
-        s.addNote(note, vel, subStep);
-        env->DeleteLocalRef(intObj);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
+        if (intObj) {
+          int note = env->CallIntMethod(intObj, intValueMethod);
+          if (!env->ExceptionCheck()) {
+            s.addNote(note, vel, subStep);
+          } else {
+            env->ExceptionClear();
+          }
+          env->DeleteLocalRef(intObj);
+        }
       }
       env->DeleteLocalRef(notesList);
     }
     stepVec.push_back(s);
     env->DeleteLocalRef(stepObj);
   }
+
+  env->DeleteLocalRef(stepClass);
+  env->DeleteLocalRef(listClass);
+  env->DeleteLocalRef(integerClass);
 
   engine->getCore().setChainSlot(track_index, slot_index, lane_index, stepVec);
 }

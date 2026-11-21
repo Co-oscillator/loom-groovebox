@@ -1,5 +1,6 @@
 package com.groovebox.midi
 
+import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -55,14 +56,18 @@ class MidiClockOut {
      *
      * [clockEnabled] should already account for whether any output port exists.
      */
+    @Synchronized
     fun sync(isRunning: Boolean, tempo: Float, clockEnabled: Boolean, sendTransport: Boolean) {
+        if (closed) return
         val wasRunning = running
         val wasEnabled = enabled
         val wasTransport = transportEnabled
+        val newBpm = tempo.coerceIn(MIN_BPM, MAX_BPM)
+        val bpmChanged = newBpm != bpm
 
         enabled = clockEnabled
         transportEnabled = sendTransport
-        bpm = tempo.coerceIn(MIN_BPM, MAX_BPM)
+        bpm = newBpm
 
         if (clockEnabled && (isRunning && (!wasRunning || !wasEnabled))) {
             if (sendTransport) sendNow(START)
@@ -75,15 +80,23 @@ class MidiClockOut {
         }
 
         running = isRunning
+        if (bpmChanged || (isRunning != wasRunning) || (clockEnabled != wasEnabled)) {
+            thread?.let { LockSupport.unpark(it) }
+        }
     }
 
     /** Called once when the MIDI manager goes away. */
+    @Synchronized
     fun close() {
         closed = true
         enabled = false
         running = false
-        thread?.interrupt()
+        val worker = thread
         thread = null
+        worker?.let {
+            it.interrupt()
+            LockSupport.unpark(it)
+        }
     }
 
     private fun sendNow(status: Int) {
@@ -91,7 +104,7 @@ class MidiClockOut {
     }
 
     private fun ensureThread() {
-        if (thread != null) return
+        if (closed || thread != null) return
         val worker = Thread({ loop() }, "LoomMidiClockOut").apply { isDaemon = true }
         thread = worker
         worker.start()
@@ -101,6 +114,7 @@ class MidiClockOut {
         var anchorNanos = 0L
         var sentPulses = 0L
         var lastBpm = 0f
+        var lastPeriodNanos = 0L
         var wasRunning = false
 
         while (!closed) {
@@ -112,28 +126,35 @@ class MidiClockOut {
                 if (wasRunning) {
                     sentPulses = 0L
                     lastBpm = 0f
+                    lastPeriodNanos = 0L
                 }
                 wasRunning = false
-                try {
-                    Thread.sleep(IDLE_SLEEP_MS)
-                } catch (e: InterruptedException) {
-                    if (closed) return
-                }
+                LockSupport.parkNanos(IDLE_SLEEP_NS)
+                if (closed) return
                 continue
             }
 
-            val periodNanos = (60_000_000_000.0 / (bpm * 24.0))
+            val currentBpm = bpm
+            val periodNanos = (60_000_000_000.0 / (currentBpm * 24.0))
                 .toLong()
                 .coerceAtLeast(1_000_000L)
 
             if (!wasRunning) {
                 anchorNanos = now
                 sentPulses = 0L
-                lastBpm = bpm
-            } else if (bpm != lastBpm) {
-                // Re-anchor on the last pulse so the phase stays continuous.
-                anchorNanos = now - sentPulses * periodNanos
-                lastBpm = bpm
+                lastBpm = currentBpm
+                lastPeriodNanos = periodNanos
+            } else if (currentBpm != lastBpm) {
+                // Re-anchor preserving elapsed phase fraction without firing a burst pulse.
+                val prevPeriod = lastPeriodNanos.coerceAtLeast(1_000_000L)
+                val prevNextDue = anchorNanos + sentPulses * prevPeriod
+                val prevLastPulse = prevNextDue - prevPeriod
+                val fracElapsed = ((now - prevLastPulse).toDouble() / prevPeriod.toDouble()).coerceIn(0.0, 0.999)
+                val remaining = ((1.0 - fracElapsed) * periodNanos.toDouble()).toLong().coerceAtLeast(1L)
+                val newNextDue = now + remaining
+                anchorNanos = newNextDue - sentPulses * periodNanos
+                lastBpm = currentBpm
+                lastPeriodNanos = periodNanos
             }
 
             val duePulses = ((now - anchorNanos) / periodNanos) + 1
@@ -148,10 +169,8 @@ class MidiClockOut {
 
             val nextDue = anchorNanos + sentPulses * periodNanos
             val waitNanos = nextDue - System.nanoTime()
-            val sleepMs = ((waitNanos - 500_000L) / 1_000_000L).coerceIn(0L, MAX_SLEEP_MS)
-            try {
-                if (sleepMs > 0L) Thread.sleep(sleepMs) else Thread.yield()
-            } catch (e: InterruptedException) {
+            if (waitNanos > 0L) {
+                LockSupport.parkNanos(waitNanos.coerceAtMost(MAX_SLEEP_NS))
                 if (closed) return
             }
         }
@@ -161,8 +180,8 @@ class MidiClockOut {
         const val PPQN = 24
         private const val MIN_BPM = 20f
         private const val MAX_BPM = 300f
-        private const val IDLE_SLEEP_MS = 50L
-        private const val MAX_SLEEP_MS = 20L
+        private const val IDLE_SLEEP_NS = 50_000_000L
+        private const val MAX_SLEEP_NS = 20_000_000L
         private const val MAX_CATCH_UP = 8
 
         private val CLOCK = byteArrayOf(0xF8.toByte())

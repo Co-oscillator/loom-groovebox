@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.10.2)
 
 project("groovebox")
 
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -59,7 +63,11 @@ if(APPLE)
                           "-framework CoreAudio"
                           "-framework CoreFoundation")
                           
-    target_compile_definitions(loom-native-core PRIVATE OS_MACOS)
+    target_compile_definitions(loom-native-core PRIVATE OS_MACOS NDEBUG)
+    target_compile_options(loom-native-core PRIVATE
+        -O3 -fno-math-errno -fno-trapping-math -fassociative-math -freciprocal-math
+        -flto -fvisibility=hidden)
+    target_link_options(loom-native-core PRIVATE -flto -Wl,-dead_strip)
 
 elseif(ANDROID)
     # Android implementation
@@ -78,4 +86,7 @@ elseif(ANDROID)
                           oboe::oboe)
                           
     target_compile_definitions(loom-native-core PRIVATE OS_ANDROID)
+    target_compile_options(loom-native-core PRIVATE
+        -fvisibility=hidden -ffunction-sections -fdata-sections)
+    target_link_options(loom-native-core PRIVATE -Wl,--gc-sections)
 endif()

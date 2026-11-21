@@ -24,7 +24,7 @@ public:
   }
 
   void setWaveShape(float shape) {
-    mShape = shape; // 0.0 to 1.0, affects pulse width or morphing
+    mShape = std::clamp(shape, 0.01f, 0.99f); // 0.01 to 0.99, affects pulse width
   }
 
   bool hasWrapped() const { return (mPhase + mPhaseIncrement) >= 1.0f; }
@@ -104,8 +104,7 @@ public:
   float nextSample(float modulation = 0.0f, float fmFreqMult = 1.0f,
                    float waveFold = 0.0f) {
     float phase = mPhase + modulation;
-    if (phase >= 1.0f) phase -= (int)phase;
-    else if (phase < 0.0f) phase += 1.0f - (int)phase;
+    phase -= std::floor(phase);
 
     float dt = mPhaseIncrement;
     float sample = 0.0f;

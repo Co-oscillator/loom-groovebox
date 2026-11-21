@@ -182,10 +182,10 @@ object HelmPresetImporter {
         ((seconds.coerceIn(0.0001f, 6f) / 3f).pow(1f / 3f)).coerceIn(0.001f, 1f)
 
     private fun JsonObject.f(key: String, default: Float): Float =
-        (this[key] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: default
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it.isFinite() } ?: default
 
     private fun JsonObject.int(key: String, default: Int): Int =
-        (this[key] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.toInt() ?: default
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()?.takeIf { it.isFinite() }?.toInt() ?: default
 
     private fun JsonObject.string(key: String): String? =
         runCatching { this[key]?.jsonPrimitive?.contentOrNull }.getOrNull()

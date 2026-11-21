@@ -68,8 +68,12 @@ fun MidiXyPadSection(midiManager: MidiManager) {
     }
 
     fun sendPoint(px: Float, py: Float, w: Float, h: Float) {
-        x = (px / w * 127f).coerceIn(0f, 127f)
-        y = ((1f - py / h) * 127f).coerceIn(0f, 127f)
+        if (w <= 0f || h <= 0f) return
+        val nx = (px / w * 127f).coerceIn(0f, 127f)
+        val ny = ((1f - py / h) * 127f).coerceIn(0f, 127f)
+        if (!nx.isFinite() || !ny.isFinite()) return
+        x = nx
+        y = ny
         send(xCc, x.roundToInt())
         send(yCc, y.roundToInt())
     }

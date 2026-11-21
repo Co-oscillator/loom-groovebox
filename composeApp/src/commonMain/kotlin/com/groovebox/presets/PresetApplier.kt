@@ -50,10 +50,13 @@ object PresetApplier {
             }
         }
 
-        // Mirror the preset into the UI's parameter map. The engine ranges are
-        // cleared first so stale values from the previous patch disappear.
+        // Mirror the preset into the UI's parameter map using native defaults
+        // restored by restoreTrackPreset() so non-preset engine params match DSP.
         val newParameters = track.parameters.toMutableMap()
-        PresetRanges.idsFor(preset.engine).forEach { newParameters[it] = 0f }
+        val nativeDefaults = nativeLib.getAllTrackParameters(trackIndex)
+        PresetRanges.idsFor(preset.engine).forEach { pid ->
+            newParameters[pid] = nativeDefaults.getOrNull(pid)?.takeIf { it.isFinite() } ?: 0f
+        }
         preset.parameters.forEach { (id, value) ->
             if (value.isFinite()) newParameters[id] = value
         }
@@ -82,16 +85,20 @@ object PresetApplier {
     }
 
     fun resolveWavetable(name: String): File? {
+        val safeName = File(name).name.trim()
+        if (safeName.isEmpty() || safeName == "." || safeName == "..") return null
         val folder = PersistenceManager.getLoomFolder()
         val dirs = listOf(
             File(folder, "wavetables"),
             File(folder, "Wavetables")
         )
-        val candidates = listOf(name, "$name.WAV", "$name.wav")
+        val candidates = listOf(safeName, "$safeName.WAV", "$safeName.wav")
         for (dir in dirs) {
+            val dirCanon = runCatching { dir.canonicalFile }.getOrNull() ?: continue
             for (candidate in candidates) {
                 val file = File(dir, candidate)
-                if (file.exists()) return file
+                val fileCanon = runCatching { file.canonicalFile }.getOrNull() ?: continue
+                if (fileCanon.parentFile == dirCanon && fileCanon.isFile) return fileCanon
             }
         }
         return null

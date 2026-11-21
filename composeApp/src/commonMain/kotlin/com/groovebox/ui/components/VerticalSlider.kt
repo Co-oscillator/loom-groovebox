@@ -71,10 +71,15 @@ fun VerticalSlider(
                         onDragCancel = { isDragging = false },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            // Strong friction: scale drag by 0.4x for precision in small space
-                            val delta = -dragAmount.y / size.height.toFloat() * 0.4f
-                            localValue = (localValue + delta).coerceIn(0.0f, 1.0f)
-                            onValueChange(localValue)
+                            val h = size.height.toFloat()
+                            if (h > 0f) {
+                                // Strong friction: scale drag by 0.4x for precision in small space
+                                val delta = -dragAmount.y / h * 0.4f
+                                if (delta.isFinite()) {
+                                    localValue = (localValue + delta).coerceIn(0.0f, 1.0f)
+                                    onValueChange(localValue)
+                                }
+                            }
                         }
                     )
                 },

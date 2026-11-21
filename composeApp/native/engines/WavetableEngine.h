@@ -15,6 +15,10 @@
 
 class WavetableEngine {
 public:
+  struct WavetableData {
+    std::vector<float> samples;
+    int numFrames = 1;
+  };
   struct Voice {
     bool active = false;
     int note = -1;
@@ -147,9 +151,19 @@ public:
   }
 
   void loadWavetable(const std::vector<float> &data) {
-    auto newData = std::make_shared<std::vector<float>>(data);
+    auto newData = std::make_shared<WavetableData>();
+    if (data.empty()) {
+      newData->samples.assign(2048, 0.0f);
+      newData->numFrames = 1;
+    } else {
+      int frames = (data.size() >= 2048) ? (int)(data.size() / 2048) : 1;
+      newData->numFrames = frames;
+      newData->samples.assign(frames * 2048, 0.0f);
+      std::copy(data.begin(),
+                data.begin() + std::min(data.size(), newData->samples.size()),
+                newData->samples.begin());
+    }
     std::atomic_store(&mTablePtr, newData);
-    mNumFrames = (data.size() > 2048) ? (int)(data.size() / 2048) : 1;
   }
 
   void loadWavetable(const std::string &path) {
@@ -162,11 +176,12 @@ public:
   }
 
   void loadDefaultWavetable() {
-    auto data = std::make_shared<std::vector<float>>(2048);
+    auto data = std::make_shared<WavetableData>();
+    data->samples.resize(2048);
+    data->numFrames = 1;
     for (int i = 0; i < 2048; ++i)
-      (*data)[i] = sinf(i * 6.283185f / 2048.0f);
+      data->samples[i] = sinf(i * 6.283185f / 2048.0f);
     std::atomic_store(&mTablePtr, data);
-    mNumFrames = 1;
   }
 
   void triggerNote(int note, int velocity) {
@@ -210,11 +225,13 @@ public:
     v.modWarpFactor = mWarp * 4.0f;
     v.modHasWarp = std::abs(mWarp) > 0.01f;
     {
-      float pos = mPosition * (float)(mNumFrames - 1);
-      v.modFrame1 = (int)pos;
-      v.modFrame2 = std::min(mNumFrames - 1, v.modFrame1 + 1);
+      auto table = std::atomic_load(&mTablePtr);
+      int numFrames = table ? std::max(1, table->numFrames) : 1;
+      float pos = std::clamp(mPosition, 0.0f, 1.0f) * (float)(numFrames - 1);
+      v.modFrame1 = std::clamp((int)pos, 0, numFrames - 1);
+      v.modFrame2 = std::min(numFrames - 1, v.modFrame1 + 1);
       v.modPosFrac = pos - (float)v.modFrame1;
-      v.modMorphing = (mNumFrames > 1 && v.modPosFrac > 0.001f);
+      v.modMorphing = (numFrames > 1 && v.modPosFrac > 0.001f);
     }
     v.modBendFactor = powf(2.0f, mPitchBend / 12.0f);
   }
@@ -286,8 +303,9 @@ public:
 
   float render() {
     auto table = std::atomic_load(&mTablePtr);
-    if (!table || table->empty()) return 0.0f;
-    const auto &tableRef = *table;
+    if (!table || table->samples.empty()) return 0.0f;
+    const auto &tableRef = table->samples;
+    const int numFramesWT = std::max(1, table->numFrames);
 
     float mixedOutput = 0.0f;
     int activeCount = 0;
@@ -348,22 +366,21 @@ public:
         if (std::abs(mWarp) > 0.01f) {
           wPhase = wPhase + (wPhase * (1.0 - wPhase) * warpFactor);
         }
+        wPhase -= std::floor(wPhase);
 
-        float pos = mPosition * (float)(mNumFrames - 1);
-        int frame1 = (int)pos;
-        int frame2 = std::min(mNumFrames - 1, frame1 + 1);
+        float pos = std::clamp(mPosition, 0.0f, 1.0f) * (float)(numFramesWT - 1);
+        int frame1 = std::clamp((int)pos, 0, numFramesWT - 1);
+        int frame2 = std::min(numFramesWT - 1, frame1 + 1);
         float posFrac = pos - (float)frame1;
 
         auto getSample = [&](int frame, double phase) -> float {
           int offset = frame * 2048;
-          double tablePos = phase * 2047.0;
-          int i1 = (int)tablePos;
-          int i2 = (i1 + 1) % 2048;
-
-          if (offset + i1 >= (int)tableRef.size() || offset + i2 >= (int)tableRef.size())
+          if (offset < 0 || offset + 2047 >= (int)tableRef.size())
             return 0.0f;
-
-          float f = (float)(tablePos - i1);
+          double tablePos = phase * 2047.0;
+          int i1 = static_cast<int>(tablePos) & 2047;
+          int i2 = (i1 + 1) & 2047;
+          float f = (float)(tablePos - std::floor(tablePos));
           return (1.0f - f) * tableRef[offset + i1] + f * tableRef[offset + i2];
         };
 
@@ -399,8 +416,9 @@ public:
   // v3.2.0: Lock-free block rendering using atomic shared_ptr swap
   void render(float *outL, float *outR, int numFrames) {
     auto table = std::atomic_load(&mTablePtr);
-    if (!table || table->empty()) return;
-    const auto &tableRef = *table;
+    if (!table || table->samples.empty()) return;
+    const auto &tableRef = table->samples;
+    const int numFramesWT = std::max(1, table->numFrames);
 
     mActiveCount = 0;
     for (int i = 0; i < 16; ++i) {
@@ -463,11 +481,11 @@ public:
                 v.modWarpFactor = vWarp * 4.0f;
                 v.modHasWarp = std::abs(vWarp) > 0.01f;
 
-                float pos = vPos * (float)(mNumFrames - 1);
-                v.modFrame1 = (int)pos;
-                v.modFrame2 = std::min(mNumFrames - 1, v.modFrame1 + 1);
+                float pos = vPos * (float)(numFramesWT - 1);
+                v.modFrame1 = std::clamp((int)pos, 0, numFramesWT - 1);
+                v.modFrame2 = std::min(numFramesWT - 1, v.modFrame1 + 1);
                 v.modPosFrac = pos - (float)v.modFrame1;
-                v.modMorphing = (mNumFrames > 1 && v.modPosFrac > 0.001f);
+                v.modMorphing = (numFramesWT > 1 && v.modPosFrac > 0.001f);
 
                 float voiceBend = mPitchBend +
                     (v.mod.active ? v.mod.x * mModRouting.xRange : 0.0f);
@@ -507,12 +525,15 @@ public:
                 if (v.modHasWarp) {
                     wPhase = wPhase + (wPhase * (1.0f - wPhase) * v.modWarpFactor);
                 }
+                wPhase -= std::floor(wPhase);
 
                 auto getTableSample = [&](int frame, float phase) -> float {
                     int offset = frame << 11; // frame * 2048
+                    if (offset < 0 || offset + 2047 >= (int)tableRef.size())
+                        return 0.0f;
                     float fPos = phase * 2047.0f;
-                    int i1 = (int)fPos;
-                    float f = fPos - (float)i1;
+                    int i1 = static_cast<int>(fPos) & 2047;
+                    float f = fPos - std::floor(fPos);
                     int i2 = (i1 + 1) & 2047;
                     return (1.0f - f) * tableRef[offset + i1] + f * tableRef[offset + i2];
                 };
@@ -572,8 +593,7 @@ private:
   std::vector<Voice> mVoices;
   int mActiveIndices[16];
   int mActiveCount = 0;
-  std::shared_ptr<std::vector<float>> mTablePtr;
-  int mNumFrames = 1;
+  std::shared_ptr<WavetableData> mTablePtr;
   float mSampleRate = 48000.0f, mFrequency = 440.0f, mLastFrequency = 440.0f,
         mGlide = 0.0f;
   float mAttack = 0.01f, mDecay = 0.1f, mSustain = 0.8f, mRelease = 0.2f;

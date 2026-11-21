@@ -7,8 +7,6 @@
 
 #undef LOG_TAG
 #define LOG_TAG "AudioEngine"
-#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 AudioEngine::AudioEngine() {
     mCore = std::make_unique<AudioEngineCore>();

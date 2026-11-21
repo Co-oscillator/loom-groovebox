@@ -283,6 +283,7 @@ public:
   void setParameter(int drumIdx, int paramId, float value) {
     if (drumIdx < 0 || drumIdx >= 8)
       return;
+    value = std::clamp(value, 0.0f, 1.0f);
     AnalogVoice &v = mVoices[drumIdx];
 
     switch (paramId) {
@@ -295,6 +296,8 @@ public:
     case 2: // Tune
       if (v.type == DrumType::Kick)
         v.baseFreq = 30.0f + (value * 60.0f);
+      else if (v.type == DrumType::Snare)
+        v.baseFreq = 120.0f + (value * 180.0f);
       else if (v.type == DrumType::Perc)
         v.baseFreq = 200.0f + (value * 600.0f);
       else if (v.type == DrumType::HiHatClosed || v.type == DrumType::HiHatOpen)
@@ -302,7 +305,7 @@ public:
       else if (v.type == DrumType::Cymbal)
         v.baseFreq = 100.0f + (value * 400.0f);
       else
-        v.baseFreq = value;
+        v.baseFreq = 100.0f + (value * 400.0f);
       break;
     case 3:
       v.paramA = value;

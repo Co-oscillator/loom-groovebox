@@ -67,25 +67,35 @@ public:
       // Parameter Setters
 
       int size = static_cast<int>(sourceSize);
-      int idx = static_cast<int>(position);
+      if (position < 0.0f || position >= static_cast<float>(size)) {
+        position = std::fmod(position, static_cast<float>(size));
+        if (position < 0.0f)
+          position += static_cast<float>(size);
+      }
+      int idx = std::clamp(static_cast<int>(position), 0, size - 1);
       float frac = position - static_cast<float>(idx);
 
-      int i0 = idx - 1; if (i0 < 0) i0 += size;
+      int i0 = (idx == 0) ? (size - 1) : (idx - 1);
       int i1 = idx;
-      int i2 = idx + 1; if (i2 >= size) i2 -= size;
-      int i3 = idx + 2; if (i3 >= size) i3 -= size;
+      int i2 = (idx + 1 < size) ? (idx + 1) : 0;
+      int i3 = (idx + 2 < size) ? (idx + 2) : ((idx + 2) % size);
 
       float s =
           cubicInterp(source[i0], source[i1], source[i2], source[i3], frac);
 
+      float safeSpeed = std::max(0.0f, speed);
       if (isReverse) {
-        position -= speed;
-        if (position < 0)
-          position += static_cast<float>(size);
+        position -= safeSpeed;
+        if (position < 0.0f) {
+          position = std::fmod(position, static_cast<float>(size));
+          if (position < 0.0f)
+            position += static_cast<float>(size);
+        }
       } else {
-        position += speed;
-        if (position >= static_cast<float>(size))
-          position -= static_cast<float>(size);
+        position += safeSpeed;
+        if (position >= static_cast<float>(size)) {
+          position = std::fmod(position, static_cast<float>(size));
+        }
       }
 
       life--;
@@ -559,36 +569,17 @@ public:
     // of index. Previously we only checked the first 'maxCount' indices,
     // missing grains at higher indices.
     int count = 0;
-
-    // DEBUG LOGGING: Inspect why grains aren't showing
-    // Only log occasionally to avoid spam
-    static int logTicker = 0;
-    bool shouldLog = (++logTicker % 60 == 0); // ~1Hz at 60fps
-
     for (const auto &g : mGrains) {
       if (g.isActive) {
         if (count < maxCount) {
           float p = source.empty() ? 0.0f : g.position / source.size();
           out[count].pos = p;
           out[count].vol = g.envValue;
-
-          if (shouldLog) {
-            LOGD(
-                                "Grain[%d]: Pos=%.3f, Vol=%.3f, SrcSize=%zu",
-                                count, p, g.envValue, source.size());
-          }
-
           count++;
         } else {
           break; // Filled output buffer
         }
       }
-    }
-
-    if (shouldLog && count == 0) {
-      LOGD(
-                          "No active grains found. Total Grains=%zu",
-                          mGrains.size());
     }
 
     // Fill remaining slots with empty
@@ -677,6 +668,7 @@ private:
   float mMainRelease = 0.1f;
   float mGain = 1.0f;
   float mPitchBend = 0.0f;
+  FastRng32 mRng;
 
   void spawnGrain(float *lfoOffsets, int voiceIdx) {
     int activeIdx = mActiveBuffer.load(std::memory_order_acquire);
@@ -690,32 +682,28 @@ private:
         float p = mPosition;
         if (mLFOS[0].target == 1)
           p += lfoOffsets[0];
-        p +=
-            (static_cast<float>(rand()) / static_cast<float>(RAND_MAX) - 0.5f) *
-            mSpray;
-        p = std::max(0.0f, std::min(1.0f, p));
+        p += (mRng.nextFloat01() - 0.5f) * mSpray;
+        p = std::clamp(p, 0.0f, 1.0f);
 
-        float sp = mSpeed;
+        float sp = std::max(0.01f, mSpeed);
         if (mLFOS[0].target == 2)
-          sp *= (1.0f + lfoOffsets[0]);
+          sp = std::max(0.01f, sp * (1.0f + lfoOffsets[0]));
 
         float grainPitch = mPitch;
         if (mLFOS[1].target == 5)
           grainPitch *= (1.0f + lfoOffsets[1]);
-        grainPitch +=
-            (static_cast<float>(rand()) / static_cast<float>(RAND_MAX) - 0.5f) *
-            mDetune;
+        grainPitch = std::max(0.05f, grainPitch + (mRng.nextFloat01() - 0.5f) * mDetune);
 
         float bendFactor = powf(2.0f, mPitchBend / 12.0f);
-        g.position = p * source.size();
-        g.speed = sp * v.basePitch * grainPitch * bendFactor;
-        g.isReverse = (static_cast<float>(rand()) /
-                       static_cast<float>(RAND_MAX)) < mReverseProb;
+        float maxPos = std::max(0.0f, static_cast<float>(source.size()) - 1e-3f);
+        g.position = std::min(p * static_cast<float>(source.size()), maxPos);
+        g.speed = std::max(0.01f, sp * v.basePitch * grainPitch * bendFactor);
+        g.isReverse = mRng.nextFloat01() < mReverseProb;
 
         float length = mGrainSize;
         if (mLFOS[1].target == 1)
           length *= (1.0f + lfoOffsets[1]);
-        g.initialLife = static_cast<int>(length * mSampleRate * 2.0f + 100);
+        g.initialLife = std::max(32, static_cast<int>(length * mSampleRate * 2.0f + 100));
         g.life = g.initialLife;
         g.envValue = 0.0f;
         g.voiceIdx = voiceIdx; // Link to voice
@@ -723,9 +711,7 @@ private:
         g.attackStep = 1.0f / (g.initialLife * 0.1f);
         g.decayStep = 1.0f / (g.initialLife * 0.9f);
 
-        float pan =
-            (static_cast<float>(rand()) / static_cast<float>(RAND_MAX) - 0.5f) *
-            mWidth;
+        float pan = (mRng.nextFloat01() - 0.5f) * mWidth;
         g.lOffset = 0.5f + pan;
         g.rOffset = 0.5f - pan;
 

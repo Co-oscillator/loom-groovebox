@@ -1,6 +1,28 @@
 -ignorewarnings
 -dontwarn kotlinx.serialization.**
 -dontwarn kotlinx.datetime.**
+-keep class com.groovebox.NativeLib { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class com.groovebox.GrooveboxState { *; }
+-keep class com.groovebox.TrackState { *; }
+-keep class com.groovebox.StepState { *; }
+-keep class com.groovebox.ArpConfig { *; }
+-keep class com.groovebox.LfoState { *; }
+-keep class com.groovebox.MacroState { *; }
+-keep class com.groovebox.MacroTarget { *; }
+-keep class com.groovebox.RoutingConnection { *; }
+-keep class com.groovebox.StripRouting { *; }
+-keep class com.groovebox.SplitZone { *; }
+-keep class com.groovebox.EngineType { *; }
+-keep class com.groovebox.ArpMode { *; }
+-keep class com.groovebox.GridMode { *; }
+-keep class com.groovebox.PadMode { *; }
+-keep class com.groovebox.PlayLayout { *; }
+-keep class com.groovebox.ScaleType { *; }
+-keep class com.groovebox.midi.MidiSettings { *; }
+-keep class com.groovebox.midi.MidiDeviceSettings { *; }
 -keep class com.groovebox.presets.** { *; }
 -keepclassmembers class com.groovebox.presets.** { *; }
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault

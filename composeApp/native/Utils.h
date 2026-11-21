@@ -3,7 +3,21 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
+
+struct FastRng32 {
+  uint32_t state = 0x12345678u;
+  inline float nextFloat01() {
+    uint32_t x = state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state = x ? x : 0x6d2b79f5u;
+    return static_cast<float>(state >> 8) * 5.960464477539063e-8f; // [0, 1)
+  }
+  inline float nextBipolar() { return nextFloat01() * 2.0f - 1.0f; }
+};
 
 static inline float fast_tanh(float x) {
   // Ultra-fast smooth cubic saturator (C1 Continuous)
@@ -39,26 +53,29 @@ struct FastSine {
     table[TABLE_SIZE] = 0.0f; // Wrap around for 2PI
   }
 
-  // Input: Phase in radians [0, 2PI]
+  // Input: Phase in radians
   // Uses linear interpolation
   inline float sin(float radians) {
-    // Normalize to 0..TABLE_SIZE
-    // 2PI -> TABLE_SIZE
-    // factor = TABLE_SIZE / 2PI
     static const float factor = (float)TABLE_SIZE / (2.0f * (float)M_PI);
 
     float indexFloat = radians * factor;
-    int indexInt = (int)indexFloat;
-    float frac = indexFloat - (float)indexInt;
-
-    // Wrap index
-    indexInt &= MASK;
-
-    // Linear Interp
-    // We use MASK for next index too to be safe, though +1 is usually enough if
-    // table has it
+    float indexFloor = std::floor(indexFloat);
+    float frac = indexFloat - indexFloor;
+    int indexInt = static_cast<int>(indexFloor) & MASK;
     int nextIndex = (indexInt + 1) & MASK;
 
+    return table[indexInt] + frac * (table[nextIndex] - table[indexInt]);
+  }
+
+  // Direct lookup for normalized [0, 1) phase without radians conversion
+  inline float sinUnit(float phase) {
+    if (phase < 0.0f || phase >= 1.0f) {
+      phase -= std::floor(phase);
+    }
+    float indexFloat = phase * (float)TABLE_SIZE;
+    int indexInt = static_cast<int>(indexFloat) & MASK;
+    float frac = indexFloat - std::floor(indexFloat);
+    int nextIndex = (indexInt + 1) & MASK;
     return table[indexInt] + frac * (table[nextIndex] - table[indexInt]);
   }
 
@@ -70,13 +87,7 @@ struct FastSine {
 
   // Static helper for 0..1 phase input
   static inline float get(float phase) {
-    // Wrap phase to [0..1]
-    if (phase < 0.0f)
-      phase -= floorf(phase);
-    else if (phase >= 1.0f)
-      phase -= floorf(phase);
-
-    return getInstance().sin(phase * 2.0f * (float)M_PI);
+    return getInstance().sinUnit(phase);
   }
 };
 
@@ -88,8 +99,11 @@ public:
   enum Type { LowPass, HighPass, BandPass, Notch, Peak };
 
   void setParams(float cutoff, float resonance, float sampleRate) {
-    float f = tanf(M_PI * cutoff / sampleRate);
-    float k = 1.0f / std::max(0.1f, resonance);
+    if (sampleRate <= 1.0f) sampleRate = 48000.0f;
+    cutoff = std::clamp(cutoff, 10.0f, sampleRate * 0.45f);
+    resonance = std::clamp(resonance, 0.1f, 20.0f);
+    float f = tanf((float)M_PI * cutoff / sampleRate);
+    float k = 1.0f / resonance;
     mA1 = 1.0f / (1.0f + f * (f + k));
     mA2 = f * mA1;
     mA3 = f * mA2;

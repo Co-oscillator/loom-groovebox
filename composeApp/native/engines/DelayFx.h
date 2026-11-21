@@ -73,15 +73,17 @@ public:
   }
   void setMix(float mix) { mTargetMix = mix; }
   void setFilterMix(float mix) { mTargetFilterMix = mix; }
-  void setFilterResonance(float res) { mTargetResonance = res; }
+  void setFilterResonance(float res) {
+    mTargetResonance = std::clamp(res, 0.0f, 0.98f);
+  }
 
   void setFilterMode(int mode) {
     mFilterMode = (mode < 0) ? 0 : (mode > 2 ? 2 : mode);
   }
 
   void setFilter(float filterMix, float resonance) {
-    mTargetFilterMix = filterMix;
-    mTargetResonance = resonance;
+    mTargetFilterMix = std::clamp(filterMix, 0.0f, 1.0f);
+    mTargetResonance = std::clamp(resonance, 0.0f, 0.98f);
   }
 
   void setType(int type) {

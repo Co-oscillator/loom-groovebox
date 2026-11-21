@@ -1,6 +1,8 @@
 #ifndef PHASER_FX_H
 #define PHASER_FX_H
 
+#include "../Utils.h"
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -8,14 +10,14 @@ class PhaserFx {
 public:
   void setRate(float v) { mRate = v; }
   void setDepth(float v) { mDepth = v; }
-  void setFeedback(float v) { mFeedback = v; }
-  void setMix(float v) { mMix = v; }
-  void setIntensity(float v) { mFeedback = v * 0.95f; }
+  void setFeedback(float v) { mFeedback = std::clamp(v, -0.95f, 0.95f); }
+  void setMix(float v) { mMix = std::clamp(v, 0.0f, 1.0f); }
+  void setIntensity(float v) { mFeedback = std::clamp(v * 0.95f, -0.95f, 0.95f); }
 
   void setParameters(float rate, float depth, float feedback) {
     mRate = rate;
     mDepth = depth;
-    mFeedback = feedback;
+    mFeedback = std::clamp(feedback, -0.95f, 0.95f);
   }
 
   void clear() {
@@ -43,12 +45,12 @@ public:
       x = y;
     }
 
-    // Denormal protection on phaser output
+    // Denormal protection & saturation inside feedback path
     if (std::abs(x) < 1.0e-15f)
       x = 0.0f;
-
-    mLastOutput = x;
-    return input * (1.0f - mMix) + std::tanh(x) * mMix; // Correct Dry/Wet Mix
+    float sat = fast_tanh(x);
+    mLastOutput = sat;
+    return input * (1.0f - mMix) + sat * mMix; // Correct Dry/Wet Mix
   }
 
   void processBlock(float *inOut, int numFrames, float sampleRate) {

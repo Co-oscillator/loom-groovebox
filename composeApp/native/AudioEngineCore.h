@@ -345,7 +345,14 @@ public:
     int voiceModRef[128] = {0};
     std::atomic<float> sequenceProbability{1.0f}; // Track-level probability
 
-    Track() = default;
+    Track() {
+      for (int i = 0; i < 18; ++i) {
+        fxSends[i].store(0.0f, std::memory_order_relaxed);
+        fxMix[i].store(0.0f, std::memory_order_relaxed);
+      }
+      std::fill(std::begin(mModulatedIds), std::end(mModulatedIds), 0);
+      std::fill(std::begin(mActivePLocks), std::end(mActivePLocks), 0);
+    }
     Track(Track&& other) noexcept :
       volume(other.volume.load()),
       smoothedVolume(other.smoothedVolume),
@@ -358,6 +365,7 @@ public:
       padModYDest(other.padModYDest),
       padModXInt(other.padModXInt),
       padModYInt(other.padModYInt),
+      sequenceProbability(other.sequenceProbability.load()),
       smoothedPan(other.smoothedPan),
       humanize(other.humanize),
       isMuted(other.isMuted),
@@ -379,6 +387,7 @@ public:
       arpeggiator(std::move(other.arpeggiator)),
       follower(std::move(other.follower)),
       isActive(other.isActive),
+      isDisabled(other.isDisabled),
       currentFrequency(other.currentFrequency),
       lastOutput(other.lastOutput),
       gainReduction(other.gainReduction),
@@ -549,8 +558,7 @@ public:
   std::atomic<double> mSampleCount{0.0};
   std::atomic<double> mSamplesPerStep{0.0};
   std::atomic<int> mGlobalStepIndex{0};
-  std::atomic<int> mTrackCurrentStep[8];
-  std::atomic<int> mTrackCurrentDrumStep[8][16];
+  std::atomic<int> mTrackCurrentStep[8] = {};
   std::atomic<int> mPatternLength{16};
   std::atomic<float> mTempo{120.0f};
   std::atomic<float> mSwing{0.0f};

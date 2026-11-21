@@ -242,9 +242,12 @@ fun PlayingPad(
                                                         if (change != null && change.pressed) {
                                                             val currentPos = change.position
                                                             val dx = currentPos.x - startPos.x
+                                                            val w = size.width.toFloat()
+                                                            val h = size.height.toFloat()
+                                                            if (w <= 0f || h <= 0f) continue
 
                                                             // X: full pad width = the configured bend range.
-                                                            val normX = (dx / (size.width.toFloat() * 0.5f))
+                                                            val normX = (dx / (w * 0.5f))
                                                                 .coerceIn(-1f, 1f)
                                                             val newBend = normX * bendRange *
                                                                 (currentState.padXAttenuation ?: 1.0f)
@@ -253,7 +256,7 @@ fun PlayingPad(
                                                             // start (-1..1), so releasing snaps back.
                                                             val dyRaw = startPos.y - currentPos.y // Standard: Up is positive
                                                             val dy = if (currentState.invertPadY) -dyRaw else dyRaw
-                                                            val newModDelta = ((dy / size.height.toFloat()) *
+                                                            val newModDelta = ((dy / h) *
                                                                 (currentState.padYAttenuation ?: 1.0f))
                                                                 .coerceIn(-1f, 1f)
 

@@ -47,7 +47,12 @@ public:
       }
 
       // Calculate Root for this step
-      int scaleIdx = (degree - 1) % scaleIntervals.size();
+      if (scaleIntervals.empty()) {
+        progression.push_back({rootNote});
+        continue;
+      }
+      int scaleLen = static_cast<int>(scaleIntervals.size());
+      int scaleIdx = ((degree - 1) % scaleLen + scaleLen) % scaleLen;
       int baseRoot = rootNote + scaleIntervals[scaleIdx];
       if (isTritoneSub)
         baseRoot += 6;
@@ -107,6 +112,10 @@ private:
   static std::vector<int> buildChord(int root, const std::vector<int> &scale,
                                      Complexity complexity, int mood) {
     std::vector<int> notes;
+    if (scale.empty()) {
+      notes.push_back(root);
+      return notes;
+    }
 
     if (complexity == Complexity::COLTRANE) {
       std::vector<int> intervals;

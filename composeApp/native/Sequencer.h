@@ -1,6 +1,7 @@
 #ifndef SEQUENCER_H
 #define SEQUENCER_H
 
+#include "Utils.h"
 #include <algorithm>
 #include <map>
 #include <vector>
@@ -60,8 +61,12 @@ public:
   }
 
   void setConfiguration(int numPages, int stepsPerPage) {
-    mNumPages = numPages;
-    mStepsPerPage = stepsPerPage;
+    mStepsPerPage = std::clamp(stepsPerPage, 1, 64);
+    int maxPages = std::max(1, 64 / mStepsPerPage);
+    mNumPages = std::clamp(numPages, 1, maxPages);
+    int totalSteps = std::clamp(mNumPages * mStepsPerPage, 1, 64);
+    if (mCurrentStep >= totalSteps) mCurrentStep %= totalSteps;
+    if (mNextStep >= totalSteps) mNextStep %= totalSteps;
   }
 
   void setStep(int index, const Step &step) {
@@ -70,9 +75,7 @@ public:
   }
 
   bool advance() {
-    int totalSteps = mNumPages * mStepsPerPage;
-    if (totalSteps <= 0)
-      return false;
+    int totalSteps = std::clamp(mNumPages * mStepsPerPage, 1, 64);
 
     if (mNeedsInitialTrigger) {
       mNeedsInitialTrigger = false;
@@ -89,7 +92,7 @@ public:
     }
 
     bool looped = false;
-    mCurrentStep = mNextStep;
+    mCurrentStep = std::clamp(mNextStep, 0, totalSteps - 1);
 
     if (mIsJumpMode) {
       mNextStep = mCurrentStep;
@@ -101,7 +104,7 @@ public:
 
     do {
       if (mIsRandom) {
-        mNextStep = rand() % totalSteps;
+        mNextStep = static_cast<int>(mRng.nextFloat01() * static_cast<float>(totalSteps)) % totalSteps;
       } else {
         if (mDirection == 0) { // Forward
           mNextStep = mCurrentStep + 1;
@@ -140,15 +143,18 @@ public:
     return looped;
   }
 
-  const Step &getCurrentStep() const { return mSteps[mCurrentStep]; }
+  const Step &getCurrentStep() const { return mSteps[std::clamp(mCurrentStep, 0, 63)]; }
   int getCurrentStepIndex() const { return mCurrentStep; }
-  int getCurrentPage() const { return mCurrentStep / mStepsPerPage; }
+  int getCurrentPage() const { return mCurrentStep / std::max(1, mStepsPerPage); }
 
   float getSwing() const { return mSwing; }
   bool isEvenStep() const { return (mCurrentStep % 2) == 0; }
   const std::vector<Step> &getSteps() const { return mSteps; }
   std::vector<Step> &getStepsMutable() { return mSteps; }
-  void setSteps(const std::vector<Step> &steps) { mSteps = steps; }
+  void setSteps(const std::vector<Step> &steps) {
+    mSteps = steps;
+    if (mSteps.size() < 64) mSteps.resize(64);
+  }
 
   void setSwing(float swing) { mSwing = swing; }
   void setPlaybackDirection(int direction) { mDirection = direction; }
@@ -168,7 +174,8 @@ public:
   }
 
   void jumpToStep(int stepIndex) {
-    mNextStep = stepIndex % (mNumPages * mStepsPerPage);
+    int totalSteps = std::clamp(mNumPages * mStepsPerPage, 1, 64);
+    mNextStep = ((stepIndex % totalSteps) + totalSteps) % totalSteps;
   }
 
   void clear() {
@@ -195,6 +202,7 @@ private:
   bool mIsJumpMode = false;
   bool mPingPongForward = true;
   bool mNeedsInitialTrigger = true;
+  FastRng32 mRng;
 };
 
 #endif // SEQUENCER_H

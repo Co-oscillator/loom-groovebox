@@ -85,8 +85,11 @@ public:
     float compensation = 1.0f / (1.0f + (mResonance - 0.707f) * 0.35f);
     out *= compensation;
 
-    if (!std::isfinite(out))
+    if (!std::isfinite(out)) {
+      mState1 = 0.0f;
+      mState2 = 0.0f;
       out = 0.0f;
+    }
     return out;
   }
 

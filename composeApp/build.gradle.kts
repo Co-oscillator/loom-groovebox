@@ -33,7 +33,7 @@ kotlin {
             dependencies {
                 implementation(compose.runtime)
                 implementation(compose.foundation)
-                implementation(compose.material)
+                implementation("org.jetbrains.compose.material:material-icons-core:${libs.versions.compose.get()}")
                 implementation(compose.material3)
                 implementation(compose.ui)
                 @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
@@ -102,7 +102,7 @@ compose.desktop {
 
             macOS {
                 bundleID = "com.groovebox.loom"
-                iconFile.set(project.file("src/desktopMain/resources/icon.icns"))
+                iconFile.set(project.file("packaging/icon.icns"))
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSMicrophoneUsageDescription</key>

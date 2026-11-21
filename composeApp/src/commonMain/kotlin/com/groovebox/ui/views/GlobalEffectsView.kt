@@ -452,6 +452,7 @@ private fun GlobalEffectsViewContent(
                             colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray),
                             shape = RoundedCornerShape(4.dp)
                         ) {
+                            Text(modeLabels[currentMode], style = MaterialTheme.typography.labelSmall, color = Color(0xFFE91E63))
                         }
                     }
                 }
@@ -632,6 +633,7 @@ fun Pedal(
                         val newTracks = latestState.tracks.mapIndexed { i, t ->
                             if (i == latestState.selectedTrackIndex) {
                                 val newSends = t.fxSends.toMutableList()
+                                while (newSends.size <= fxIdx) newSends.add(0.0f)
                                 newSends[fxIdx] = newValue
                                 t.copy(fxSends = newSends)
                             } else t
@@ -654,6 +656,7 @@ fun Pedal(
                         val newTracks = latestState.tracks.mapIndexed { i, t ->
                             if (i == latestState.selectedTrackIndex) {
                                 val newMix = t.fxMix.toMutableList()
+                                while (newMix.size <= fxIdx) newMix.add(0.0f)
                                 newMix[fxIdx] = newValue
                                 t.copy(fxMix = newMix)
                             } else t

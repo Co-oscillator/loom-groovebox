@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.PathEffect
@@ -60,7 +58,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.*
-import com.groovebox.utils.AudioExporter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
@@ -612,7 +609,7 @@ fun SplashScreen(statusText: String) {
             verticalArrangement = Arrangement.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_icon_round),
+                painter = painterResource(id = R.drawable.ic_icon_foreground),
                 contentDescription = "Loom Icon",
                 modifier = Modifier
                     .size(if (maxImgSize < 400.dp) maxImgSize else 400.dp)
@@ -670,43 +667,6 @@ fun MainScreen(
         // Wrap children in provider
     
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            while (true) {
-                // Poll Engine Events
-                val events = nativeLib.fetchEngineEvents()
-                if (events.isNotEmpty()) {
-                    val pendingSaves = mutableMapOf<Int, Int>() // trackIdx -> slotIdx
-
-                    for (i in 0 until events.size / 3) {
-                        val type = events[i * 3]
-                        val trackIdx = events[i * 3 + 1]
-                        val slotIdx = events[i * 3 + 2]
-
-                    }
-
-                    // Process unique saves
-                    pendingSaves.forEach { (trackIdx, slotIdx) ->
-                         val track = state.tracks.getOrNull(trackIdx)
-                         if (track != null) {
-                             val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-                             val filename = "Rec_${track.engineType.name}_T${trackIdx + 1}_S${slotIdx + 1}_$timestamp.gbp"
-                             val file = File(File(PersistenceManager.getLoomFolder(), "Sequences"), filename)
-                             if (!file.parentFile.exists()) file.parentFile.mkdirs()
-                             
-                             nativeLib.saveTrackPresetToPath(trackIdx, file.absolutePath)
-                             
-                             withContext(Dispatchers.Main) {
-                                 // Toast.makeText(context, "Auto-Saved: $filename", Toast.LENGTH_SHORT).show()
-                             }
-                        }
-                    }
-                }
-                
-                delay(200)
-            }
-        }
-    }
 
     // Initial state sync with Native
     // Initial state sync with Native (FULL FETCH)
@@ -761,8 +721,8 @@ fun MainScreen(
 
     // Update LED colors on tab/track change or hardware bank change
      LaunchedEffect(state.selectedTab, state.selectedTrackIndex, state.tracks[state.selectedTrackIndex].engineType, state.currentSequencerBank, state.currentStep, state.isPlaying, state.tracks[state.selectedTrackIndex].selectedFmDrumInstrument) {
+        if (!midiManager.hasOutputDevices()) return@LaunchedEffect
         val track = state.tracks[state.selectedTrackIndex]
-        Log.e("Groovebox", "@@@ LED LaunchedEffect fired: tab=${state.selectedTab} bank=${state.currentSequencerBank} step=${state.currentStep}")
         
         // Logical check: are we in a sequencing state?
         // Either explicitly on the Sequencing tab (Tab 2) OR on the Playing tab (Tab 0) but in a hardware sequencing bank (Bank > 0)

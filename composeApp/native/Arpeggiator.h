@@ -104,7 +104,10 @@ public:
     if (mGateLengths.empty())
       return 0.5f;
     int maxSteps = mIsLatched ? 16 : 8;
-    return mGateLengths[mStep % maxSteps];
+    int len = static_cast<int>(mGateLengths.size());
+    int idx = (mStep % maxSteps) % len;
+    if (idx < 0) idx += len;
+    return mGateLengths[idx];
   }
   void setIsMutated(bool mutated) { mIsMutated = mutated; }
 
@@ -249,8 +252,16 @@ public:
         }
     };
 
+    auto laneHasStep = [&](size_t lane) -> bool {
+      if (lane >= mRhythms.size() || mRhythms[lane].empty())
+        return false;
+      int idx = stepIndex % static_cast<int>(mRhythms[lane].size());
+      if (idx < 0) idx += static_cast<int>(mRhythms[lane].size());
+      return mRhythms[lane][idx];
+    };
+
     // Lane 0: Root/Main Note
-    if (mRhythms.size() > 0 && mRhythms[0][stepIndex]) {
+    if (laneHasStep(0)) {
       // Determine if this specific trigger is dropped.
       // Only roll if the gesture overall was flagged as "having drops".
       bool isDropped = false;
@@ -273,17 +284,17 @@ public:
     }
 
     // Lane 1: +1 Walk
-    if (mRhythms.size() > 1 && mRhythms[1][stepIndex]) {
+    if (laneHasStep(1)) {
       addNoteIfVisible((mNoteIndex + 1) % seqSize);
     }
 
     // Lane 2: +2 Walk
-    if (mRhythms.size() > 2 && mRhythms[2][stepIndex]) {
+    if (laneHasStep(2)) {
       addNoteIfVisible((mNoteIndex + 2) % seqSize);
     }
 
     // Lane 3: +3 Walk
-    if (mRhythms.size() > 3 && mRhythms[3][stepIndex]) {
+    if (laneHasStep(3)) {
       addNoteIfVisible((mNoteIndex + 3) % seqSize);
     }
 
@@ -472,9 +483,11 @@ private:
       // similar stagger logic
       break;
     case ArpMode::RANDOM:
-      if (!mRandomSequence.empty()) {
+      if (!mRandomSequence.empty() && !expanded.empty()) {
+        int expSize = static_cast<int>(expanded.size());
         for (int idx : mRandomSequence) {
-          mSequence.push_back(expanded[idx % expanded.size()]);
+          int safeIdx = ((idx % expSize) + expSize) % expSize;
+          mSequence.push_back(expanded[safeIdx]);
         }
       } else {
         mSequence = expanded;

@@ -226,8 +226,10 @@ public:
 
 private:
   void updateRandom() {
-    mRandomValue = ((float)rand() / (float)RAND_MAX) * 2.0f - 1.0f;
+    mRandomValue = mRng.nextBipolar();
   }
+
+  FastRng32 mRng;
 
   float mPhase = 0.0f;
   float mLastOutput = 0.0f;

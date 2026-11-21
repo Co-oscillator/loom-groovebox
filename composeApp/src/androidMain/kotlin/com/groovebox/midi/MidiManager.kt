@@ -24,7 +24,7 @@ actual class MidiManager(
     private val onMessageReceived: (ByteArray, String?) -> Unit
 ) {
     private val appContext = context.applicationContext
-    private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as android.media.midi.MidiManager
+    private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as? android.media.midi.MidiManager
     private val bluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
@@ -124,7 +124,7 @@ actual class MidiManager(
     init {
         MidiConfigStore.load()
         connectExistingDevices()
-        midiManager.registerDeviceCallback(object : android.media.midi.MidiManager.DeviceCallback() {
+        midiManager?.registerDeviceCallback(object : android.media.midi.MidiManager.DeviceCallback() {
             override fun onDeviceAdded(device: android.media.midi.MidiDeviceInfo) {
                 connectToDevice(device)
             }
@@ -137,7 +137,7 @@ actual class MidiManager(
     }
 
     private fun connectExistingDevices() {
-        val all = midiManager.devices
+        val all = midiManager?.devices ?: return
         logToUi("MidiManager Init: Found ${all.size} devices")
         all.forEach { connectToDevice(it) }
     }
@@ -205,7 +205,8 @@ actual class MidiManager(
             return
         }
 
-        midiManager.openDevice(info, { device ->
+        val mm = midiManager ?: return
+        mm.openDevice(info, { device ->
             if (device == null) {
                 logToUi("Failed to open: ${deviceDisplayName(info)}")
                 return@openDevice
@@ -221,7 +222,7 @@ actual class MidiManager(
             // devices are opened through openBluetoothDevice() and may not be
             // listed yet, so only apply this to USB/virtual devices.
             if (info.type != android.media.midi.MidiDeviceInfo.TYPE_BLUETOOTH &&
-                midiManager.devices.none { stableId(it) == id }
+                mm.devices.none { stableId(it) == id }
             ) {
                 device.close()
                 return@openDevice
@@ -384,7 +385,10 @@ actual class MidiManager(
         }
 
         if (registry.values.none { it.outgoing.isNotEmpty() }) {
-            pendingMessages.add(data.copyOf())
+            // Only buffer small control/handshake bursts; never queue unboundedly
+            if (pendingMessages.size < 32) {
+                pendingMessages.add(data.copyOf())
+            }
             return
         }
         registry.keys.toList().forEach { sendToDevice(it, data) }
@@ -408,7 +412,8 @@ actual class MidiManager(
 
     @Synchronized
     actual fun refreshDevices() {
-        val present = midiManager.devices.map { stableId(it) }.toSet()
+        val mm = midiManager ?: return
+        val present = mm.devices.map { stableId(it) }.toSet()
         registry.keys.toList().filter { it !in present }.forEach { stale ->
             // A BLE device can briefly disappear from getDevices() while the
             // openBluetoothDevice() handle is still alive; keep it.
@@ -423,7 +428,7 @@ actual class MidiManager(
                 _deviceActivity.value = _deviceActivity.value - stale
             }
         }
-        midiManager.devices.forEach { connectToDevice(it) }
+        mm.devices.forEach { connectToDevice(it) }
         publishDevices()
     }
 
@@ -603,8 +608,13 @@ actual class MidiManager(
         logToUi("Bluetooth: connecting to ${name ?: address}")
         Log.i("MidiManager", "BLE connecting to $address")
 
+        val mm = midiManager ?: run {
+            _bleConnecting.value = null
+            if (!silent) _bleError.value = "Android MIDI service is unavailable on this device"
+            return
+        }
         try {
-            midiManager.openBluetoothDevice(device, { opened ->
+            mm.openBluetoothDevice(device, { opened ->
                 mainHandler.removeCallbacks(bleConnectTimeout)
                 _bleConnecting.value = null
                 if (opened == null) {

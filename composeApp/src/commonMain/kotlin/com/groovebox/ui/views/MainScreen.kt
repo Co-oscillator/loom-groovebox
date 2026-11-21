@@ -75,22 +75,8 @@ fun MainScreen(
             LaunchedEffect(Unit) {
                 while (true) {
                     // 1. Pull core engine state (CPU, Transport, Parameters)
-                    viewModel.pollEngineState() 
-                    
-                    val selectedTrackIdx = viewModel.state.selectedTrackIndex
-                    val currentTrack = viewModel.state.tracks[selectedTrackIdx]
-                    
-                    // Playhead and Sequencing are handles via polling snapshots in pollEngineState()
-                    // 2. Playhead sync is now automatic via currentStep in state
-                    
-                    // 3. Waveform Updates for Sampler/Granular
-                    
-                    // 4. Waveform Updates for Sampler/Granular
-                    if (currentTrack.engineType == com.groovebox.EngineType.SAMPLER || 
-                        currentTrack.engineType == com.groovebox.EngineType.GRANULAR) {
-                        viewModel.pullWaveform(selectedTrackIdx)
-                    }
-                    
+                    viewModel.pollEngineState()
+
                     // Idle: poll slowly so a still screen costs almost nothing.
                     // Fast again as soon as transport runs or levels move.
                     kotlinx.coroutines.delay(

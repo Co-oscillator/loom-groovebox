@@ -11,16 +11,21 @@ actual class EmpledManager(private val midiManager: MidiManager) {
         SETTINGS(128, 128, 128) // Gray
     }
 
+    private val lastPadColors = IntArray(16) { -1 }
+    private val lastSeqColors = IntArray(32) { -1 }
+    private val hsvScratch = FloatArray(3)
+
     actual fun updatePadColor(padIndex: Int, r: Int, g: Int, b: Int) {
         if (padIndex !in 0..15) return
-        val note = 48 + padIndex
+        if (!midiManager.hasOutputDevices()) return
         val colorValue = getBestColorIndex(r, g, b)
-        
-        // Broadcast to Channel 1 (Note On and CC for maximum compatibility)
-        val channels = listOf(0x90, 0xB0)
-        channels.forEach { status ->
-            midiManager.sendMidi(byteArrayOf(status.toByte(), note.toByte(), colorValue.toByte()))
-        }
+        if (lastPadColors[padIndex] == colorValue) return
+        lastPadColors[padIndex] = colorValue
+
+        val note = (48 + padIndex).toByte()
+        val cByte = colorValue.toByte()
+        midiManager.sendMidi(byteArrayOf(0x90.toByte(), note, cByte))
+        midiManager.sendMidi(byteArrayOf(0xB0.toByte(), note, cByte))
     }
 
     /**
@@ -28,18 +33,21 @@ actual class EmpledManager(private val midiManager: MidiManager) {
      */
     actual fun updateSequencerPadColor(padIndex: Int, r: Int, g: Int, b: Int, bankIdx: Int) {
         if (padIndex !in 0..15) return
+        if (!midiManager.hasOutputDevices()) return
         val ccNum = (bankIdx - 1) * 16 + 24 + padIndex
         if (ccNum !in 24..55) return
-        
+        val ccIdx = ccNum - 24
+
         val colorValue = getBestColorIndex(r, g, b)
-        
-        // 1. Send to the SPECIFIC CC/Note address (24-55) on Ch 1
-        val targetAddresses = listOf(0x90 to ccNum, 0xB0 to ccNum)
-        targetAddresses.forEach { (status, data1) ->
-            midiManager.sendMidi(byteArrayOf(status.toByte(), data1.toByte(), colorValue.toByte()))
+        if (lastSeqColors[ccIdx] != colorValue) {
+            lastSeqColors[ccIdx] = colorValue
+            val ccByte = ccNum.toByte()
+            val cByte = colorValue.toByte()
+            midiManager.sendMidi(byteArrayOf(0x90.toByte(), ccByte, cByte))
+            midiManager.sendMidi(byteArrayOf(0xB0.toByte(), ccByte, cByte))
         }
 
-        // 2. ALSO send to the base PHYSICAL pad address (48-63) 
+        // 2. ALSO send to the base PHYSICAL pad address (48-63)
         // Some devices always map LEDs to physical pad IDs regardless of MIDI mapping config
         updatePadColor(padIndex, r, g, b)
     }
@@ -73,11 +81,10 @@ actual class EmpledManager(private val midiManager: MidiManager) {
      * Maps RGB to the Avatar EMP16 color index (1-16)
      */
     private fun getBestColorIndex(r: Int, g: Int, b: Int): Int {
-        val hsv = FloatArray(3)
-        android.graphics.Color.RGBToHSV(r, g, b, hsv)
-        val hue = hsv[0]
-        val sat = hsv[1]
-        val value = hsv[2]
+        android.graphics.Color.RGBToHSV(r, g, b, hsvScratch)
+        val hue = hsvScratch[0]
+        val sat = hsvScratch[1]
+        val value = hsvScratch[2]
 
         if (value < 0.05f) return 0 // OFF
         if (sat < 0.15f) return 16 // WHITE
@@ -102,6 +109,9 @@ actual class EmpledManager(private val midiManager: MidiManager) {
      * Enabling external feedback mode (Donner/Avatar specific heartbeat/handshake)
      */
     actual fun sendHandshake() {
+        lastPadColors.fill(-1)
+        lastSeqColors.fill(-1)
+        if (!midiManager.hasOutputDevices()) return
         // 1. MIDI Identity Request (Often triggers a response or wakes up the device)
         midiManager.sendMidi(byteArrayOf(0xF0.toByte(), 0x7E, 0x7F, 0x06, 0x01, 0xF7.toByte()))
 

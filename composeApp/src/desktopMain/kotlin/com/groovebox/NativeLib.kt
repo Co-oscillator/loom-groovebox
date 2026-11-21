@@ -117,7 +117,7 @@ actual class NativeLib {
     actual fun getIsPlaying(): Boolean = nGetIsPlaying()
     actual fun getIsRecording(): Boolean = nGetIsRecording()
     actual fun getIsRecordingSample(): Boolean = nGetIsRecordingSample()
-    actual fun getTrackLevels(): FloatArray = FloatArray(8)
+    actual fun getTrackLevels(): FloatArray = nGetTrackLevels()
     actual fun setFocusedTrack(trackIndex: Int) = nSetFocusedTrack(trackIndex)
     actual fun setTrackProbability(trackIndex: Int, probability: Float) = nSetTrackProbability(trackIndex, probability)
 
@@ -232,6 +232,7 @@ actual class NativeLib {
     private external fun nGetIsPlaying(): Boolean
     private external fun nGetIsRecording(): Boolean
     private external fun nGetIsRecordingSample(): Boolean
+    private external fun nGetTrackLevels(): FloatArray
 
     companion object {
         init {

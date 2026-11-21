@@ -119,9 +119,20 @@ public:
         mModRouting(other.mModRouting), mPlayMode(other.mPlayMode),
         mScrubGate(other.mScrubGate), mUseEnvelope(other.mUseEnvelope),
         mSampleRate(other.mSampleRate), mSlices(std::move(other.mSlices)),
-        mLastTargetPos(other.mLastTargetPos) {
+        mLastTargetPos(other.mLastTargetPos),
+        mScrubPosition(other.mScrubPosition),
+        mLastScrubGate(other.mLastScrubGate),
+        mMotorRunning(other.mMotorRunning),
+        mSmoothSpeed(other.mSmoothSpeed),
+        mSmoothedScrubPos(other.mSmoothedScrubPos),
+        mLastScrubParam(other.mLastScrubParam),
+        mSliceIndex(other.mSliceIndex),
+        mSliceLockEnabled(other.mSliceLockEnabled) {
     mReverse.store(other.mReverse.load());
     mCurrentTime.store(other.mCurrentTime.load());
+    for (int i = 0; i < 16; ++i) {
+      mSliceParams[i] = other.mSliceParams[i];
+    }
   }
 
   SamplerEngine &operator=(SamplerEngine &&other) noexcept {
@@ -156,6 +167,17 @@ public:
       mCurrentTime.store(other.mCurrentTime.load());
       mSlices = std::move(other.mSlices);
       mLastTargetPos = other.mLastTargetPos;
+      mScrubPosition = other.mScrubPosition;
+      mLastScrubGate = other.mLastScrubGate;
+      mMotorRunning = other.mMotorRunning;
+      mSmoothSpeed = other.mSmoothSpeed;
+      mSmoothedScrubPos = other.mSmoothedScrubPos;
+      mLastScrubParam = other.mLastScrubParam;
+      mSliceIndex = other.mSliceIndex;
+      mSliceLockEnabled = other.mSliceLockEnabled;
+      for (int i = 0; i < 16; ++i) {
+        mSliceParams[i] = other.mSliceParams[i];
+      }
     }
     return *this;
   }
@@ -265,9 +287,14 @@ public:
                       const std::vector<int> &ends) {
     std::lock_guard<std::mutex> lock(mSliceLock);
     mSlices.clear();
+    const auto &buf = mBuffers[mActiveBuffer.load(std::memory_order_acquire)];
+    int maxLen = static_cast<int>(buf.size());
     for (size_t i = 0; i < starts.size() && i < ends.size(); ++i) {
-      mSlices.push_back(
-          {static_cast<size_t>(starts[i]), static_cast<size_t>(ends[i])});
+      int s = std::clamp(starts[i], 0, maxLen);
+      int e = std::clamp(ends[i], 0, maxLen);
+      if (s < e) {
+        mSlices.push_back({static_cast<size_t>(s), static_cast<size_t>(e)});
+      }
     }
   }
 
@@ -1132,6 +1159,17 @@ public:
       return;
 
     size_t totalSamples = buf.size();
+    if (totalSamples <= 512) {
+      size_t step = std::max<size_t>(1, totalSamples / static_cast<size_t>(count));
+      for (int i = 0; i < count; ++i) {
+        size_t s = static_cast<size_t>(i) * step;
+        if (s >= totalSamples) break;
+        size_t e = (i + 1 == count) ? totalSamples : std::min(totalSamples, (static_cast<size_t>(i) + 1) * step);
+        if (s < e) mSlices.push_back({s, e});
+      }
+      return;
+    }
+
     size_t avgLength = totalSamples / count;
     size_t windowSize = avgLength; // +/- 50% search window centered at beat
 
@@ -1151,10 +1189,10 @@ public:
       float prevEnergy = 0.0f;
 
       // Use smaller window for transient detection within the search window
-      const int energyWindow = 256;
-      for (size_t j = searchStart; j < searchEnd - energyWindow; j += 128) {
+      const size_t energyWindow = 256;
+      for (size_t j = searchStart; j + energyWindow <= searchEnd; j += 128) {
         float energy = 0.0f;
-        for (int k = 0; k < energyWindow; ++k) {
+        for (size_t k = 0; k < energyWindow; ++k) {
           float s = buf[j + k];
           energy += s * s;
         }

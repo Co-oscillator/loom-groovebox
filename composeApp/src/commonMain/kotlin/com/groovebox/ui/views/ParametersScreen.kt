@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Lock
@@ -61,7 +60,6 @@ import com.groovebox.persistence.PersistenceManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.groovebox.ui.components.NativeFileDialog
-import com.groovebox.utils.AudioExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -136,15 +134,6 @@ private fun ParametersScreenContent(
     val track = state.tracks[trackIndex]
     
     var showPresetBrowser by remember { mutableStateOf(false) }
-
-    // Auto-refresh mechanism for visualizers (like Grain playheads)
-    var refreshTicker by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while(true) {
-            delay(50)
-            refreshTicker++
-        }
-    }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         // Premium Title Bar with Centered Action Buttons
@@ -1032,7 +1021,8 @@ fun RecordingStrip(
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         val width = size.width.toFloat()
-                        val clickPos = down.position.x / width
+                        if (width <= 0f) return@awaitEachGesture
+                        val clickPos = (down.position.x / width).coerceIn(0f, 1f)
                         
                         // Use updated values from outside the block to avoid restarts
                         val animTrimStart = trimStart ?: 0f
@@ -1258,7 +1248,7 @@ fun RecordingStrip(
                              startPos = if (selIdx == 0) animTrimStart else pts.getOrNull(selIdx - 1) ?: animTrimStart
                              endPos = pts.getOrNull(selIdx) ?: animTrimEnd
                         } else {
-                            val sCount = slices ?: 1
+                            val sCount = (slices ?: 1).coerceAtLeast(1)
                             val sliceStep = (animTrimEnd - animTrimStart) / sCount
                             startPos = animTrimStart + selIdx * sliceStep
                             endPos = animTrimStart + (selIdx + 1) * sliceStep

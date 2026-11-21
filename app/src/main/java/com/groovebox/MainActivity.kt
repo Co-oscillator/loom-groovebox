@@ -457,6 +457,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         stopLoopbackCapture()
         super.onDestroy()
+        if (this::viewModel.isInitialized) viewModel.close()
         nativeLib.stop()
         if (this::midiManager.isInitialized) midiManager.close()
         persistenceExecutor.shutdown()

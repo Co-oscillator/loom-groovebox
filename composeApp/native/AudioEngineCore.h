@@ -301,8 +301,16 @@ private:
     int laneIndex;                     // For SET_CHAIN_SLOT (-1 for melodic)
   };
   std::vector<AudioCommand> mCommandQueue;
+  std::vector<AudioCommand> mCommandScratch;
+  std::vector<AudioCommand> mRetiredCommands;
   std::mutex mCommandLock;
 
+  void enqueueCommand(AudioCommand &&cmd);
+  void applyTrackDefaultsLocked(int i);
+  void clearSequencerLocked(int trackIndex);
+  void renderStereoInternal(float *outBuffer, int numFrames);
+  void stepAndRenderBlockLocked(float *blockOut, int framesToDo,
+                                float samplesPerStep, bool offlineExport);
   void processCommands();
   // Maps a pad/UI note to the note the engine actually sounds (per-track
   // transpose and slice-mode rules), so per-voice modulation addresses the
@@ -349,6 +357,8 @@ public:
         fxSends[i].store(0.0f, std::memory_order_relaxed);
         fxMix[i].store(0.0f, std::memory_order_relaxed);
       }
+      mPendingNotes.reserve(64);
+      mRecordingNotes.reserve(32);
       std::fill(std::begin(mModulatedIds), std::end(mModulatedIds), 0);
       std::fill(std::begin(mActivePLocks), std::end(mActivePLocks), 0);
     }
@@ -547,6 +557,7 @@ public:
   std::atomic<bool> mIsPlaying{false};
   std::atomic<bool> mIsRecording{false};       // Transport record (sequencer)
   std::atomic<bool> mIsRecordingSample{false}; // Sample capture
+  std::atomic<bool> mOfflineRendering{false};  // True while WAV export runs offline
   std::chrono::steady_clock::time_point mLastRecordStartTime;
   std::atomic<int> mRecordingSource{0};        // 0=Mic, 1=Resample, 2=System
   std::atomic<bool> mIsRecordingLocked{false};

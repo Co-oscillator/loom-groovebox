@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include <algorithm>
+#include <array>
 #include "Log.h"
 #include <chrono>
 #include <cmath>
@@ -58,6 +59,9 @@ AudioEngineCore::AudioEngineCore() {
   for (int i = 0; i < 8; ++i) {
     mTrackCurrentStep[i].store(0, std::memory_order_relaxed);
   }
+  mCommandQueue.reserve(256);
+  mCommandScratch.reserve(256);
+  mRetiredCommands.reserve(256);
   setupTracks();
   for (int i = 0; i < 18; ++i) {
     mFxChainDest[i] = -1;
@@ -136,15 +140,20 @@ AudioEngineCore::AudioEngineCore() {
 
 AudioEngineCore::~AudioEngineCore() {}
 
+void AudioEngineCore::enqueueCommand(AudioCommand &&cmd) {
+  std::lock_guard<std::mutex> lock(mCommandLock);
+  if (!mRetiredCommands.empty()) {
+    mRetiredCommands.clear();
+  }
+  mCommandQueue.push_back(std::move(cmd));
+}
+
 void AudioEngineCore::setTrackTranspose(int trackIndex, int semitones) {
   AudioCommand cmd;
   cmd.type = AudioCommand::SET_TRACK_TRANSPOSE;
   cmd.trackIndex = trackIndex;
   cmd.data1 = std::max(-24, std::min(24, semitones));
-  {
-    std::lock_guard<std::mutex> lock(mCommandLock);
-    mCommandQueue.push_back(cmd);
-  }
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setPitchBend(int trackIndex, float semitones) {
@@ -152,10 +161,7 @@ void AudioEngineCore::setPitchBend(int trackIndex, float semitones) {
   cmd.type = AudioCommand::SET_PITCH_BEND;
   cmd.trackIndex = trackIndex;
   cmd.value = std::max(-12.0f, std::min(12.0f, semitones));
-  {
-    std::lock_guard<std::mutex> lock(mCommandLock);
-    mCommandQueue.push_back(cmd);
-  }
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::updateTrackPan(Track &track, float value) {
@@ -166,8 +172,26 @@ void AudioEngineCore::updateTrackPan(Track &track, float value) {
   track.panR = std::min(1.0f, p * 2.0f);
 }
 
-// Helper to reset a single track's parameters and engine state
 void AudioEngineCore::initTrack(int i) {
+  if (i < 0 || i >= (int)mTracks.size())
+    return;
+  std::lock_guard<std::recursive_mutex> lock(mLock);
+  applyTrackDefaultsLocked(i);
+}
+
+// Helper to reset a single track's parameters and engine state under mLock
+void AudioEngineCore::applyTrackDefaultsLocked(int i) {
+  if (i < 0 || i >= (int)mTracks.size())
+    return;
+  auto applyDefaultParam = [&](int id, float val) {
+    if (id >= 0 && id < 2500) {
+      mTracks[i].parameters[id] = val;
+      mTracks[i].appliedParameters[id] = val;
+      mTracks[i].mParametersDirty = true;
+    }
+    updateEngineParameter(i, id, val, true);
+  };
+
   mTracks[i].volume = 0.7f;
   mTracks[i].smoothedVolume = 0.7f;
   mTracks[i].pan = 0.5f;
@@ -209,9 +233,10 @@ void AudioEngineCore::initTrack(int i) {
         mTracks[i].soundFontEngine.setSampleRate(mSampleRate);
         mTracks[i].soundFontEngine.allNotesOff();
 
-        // Apply loaded parameters to engines
+        // Apply loaded parameters directly to engines (already under mLock)
         for (int p = 0; p < idx; ++p) {
-          setParameter(i, p, mTracks[i].parameters[p], true);
+          mTracks[i].appliedParameters[p] = mTracks[i].parameters[p];
+          updateEngineParameter(i, p, mTracks[i].parameters[p], true);
         }
         return;
       }
@@ -285,42 +310,41 @@ void AudioEngineCore::initTrack(int i) {
   mTracks[i].parameters[341] = 0.5f; // Speed (50%)
 
   // CRITICAL: Force DSP to update immediately using these defaults.
-  // The UI relies on the 'parameters' array, but the Engine needs
-  // 'setParameter' calls.
+  // Update parameters directly under mLock without re-enqueuing commands.
   // Common Defaults
-  setParameter(i, 0, 0.7f);     // Volume
-  setParameter(i, 1, 1.0f);     // Cutoff
-  setParameter(i, 2, 0.0f);     // Resonance
-  setParameter(i, 100, 0.01f);  // Attack
-  setParameter(i, 101, 0.5f);   // Decay
-  setParameter(i, 102, 1.0f);   // Sustain
-  setParameter(i, 103, 0.2f);   // Release
-  setParameter(i, 107, 0.6f);   // Osc 1
-  setParameter(i, 108, 0.4f);   // Osc 2
-  setParameter(i, 109, 0.4f);   // Osc 3 (Sub)
-  setParameter(i, 162, 0.125f); // Osc 3 Pitch (Sub)
-  setParameter(i, 9, 0.5f);     // Pan (Center)
-  setParameter(i, 341, 0.5f);   // Sampler Speed
+  applyDefaultParam(0, 0.7f);     // Volume
+  applyDefaultParam(1, 1.0f);     // Cutoff
+  applyDefaultParam(2, 0.0f);     // Resonance
+  applyDefaultParam(100, 0.01f);  // Attack
+  applyDefaultParam(101, 0.5f);   // Decay
+  applyDefaultParam(102, 1.0f);   // Sustain
+  applyDefaultParam(103, 0.2f);   // Release
+  applyDefaultParam(107, 0.6f);   // Osc 1
+  applyDefaultParam(108, 0.4f);   // Osc 2
+  applyDefaultParam(109, 0.4f);   // Osc 3 (Sub)
+  applyDefaultParam(162, 0.125f); // Osc 3 Pitch (Sub)
+  applyDefaultParam(9, 0.5f);     // Pan (Center)
+  applyDefaultParam(341, 0.5f);   // Sampler Speed
 
   // Engine-Specific Defaults
   int type = mTracks[i].engineType;
   if (type == 0) {               // Subtractive
-    setParameter(i, 104, 0.2f);  // Osc 1 Wave: Sawtooth
-    setParameter(i, 105, 0.4f);  // Osc 2 Wave: Square
-    setParameter(i, 160, 0.25f); // Osc 1 Pitch: 1.0 (Value * 4.0)
-    setParameter(i, 161, 0.25f); // Osc 2 Pitch: 1.0 (Value * 4.0)
-    setParameter(
-        i, 162,
+    applyDefaultParam(104, 0.2f);  // Osc 1 Wave: Sawtooth
+    applyDefaultParam(105, 0.4f);  // Osc 2 Wave: Square
+    applyDefaultParam(160, 0.25f); // Osc 1 Pitch: 1.0 (Value * 4.0)
+    applyDefaultParam(161, 0.25f); // Osc 2 Pitch: 1.0 (Value * 4.0)
+    applyDefaultParam(
+        162,
         0.5f); // Osc 3 (Sub) Pitch: 1.0 (Value * 2.0) -> One octave lower
-    setParameter(i, 350, 1.0f); // Use Envelope: True
-    setParameter(i, 107, 0.6f); // Ensure Osc 1 Vol is set
-    setParameter(i, 9, 0.5f);   // PAN CENTER
+    applyDefaultParam(350, 1.0f); // Use Envelope: True
+    applyDefaultParam(107, 0.6f); // Ensure Osc 1 Vol is set
+    applyDefaultParam(9, 0.5f);   // PAN CENTER
   } else if (type == 1) {       // FM
     // Use the "Vibe" preset (ID 11) directly to guarantee good sound
     mTracks[i].fmEngine.loadPreset(11);
 
     // Ensure envelope is enabled
-    setParameter(i, 350, 1.0f);
+    applyDefaultParam(350, 1.0f);
 
     // Sync critical params back to parameter array for UI consistency
     mTracks[i].parameters[156] = 0.2f;  // Algo 2
@@ -331,93 +355,87 @@ void AudioEngineCore::initTrack(int i) {
     // Initialize 8 drums (Kick, Snare, Tom, HH, OpenHH, Cymbal, Perc, Noise)
     for (int drum = 0; drum < 8; ++drum) {
       int baseId = 200 + (drum * 10);
-      setParameter(i, baseId + 5, 0.7f);  // Gain
-      setParameter(i, baseId + 2, 0.20f); // Decay
-      setParameter(i, baseId + 1, 0.5f);  // Tone/Feedback
+      applyDefaultParam(baseId + 5, 0.7f);  // Gain
+      applyDefaultParam(baseId + 2, 0.20f); // Decay
+      applyDefaultParam(baseId + 1, 0.5f);  // Tone/Feedback
     }
   } else if (type == 4) { // Wavetable
     mTracks[i].wavetableEngine.resetToDefaults();
-    setParameter(i, 458, 1.0f); // Cutoff
-    // ADSR A=2, D=10, S=30, R=50 (approx scaled 0.0-1.0 or raw?)
-    // Assuming 0-1 scale: 0.02, 0.1, 0.3, 0.5
-    setParameter(i, 454, 0.02f);
-    setParameter(i, 455, 0.1f);
-    setParameter(i, 456, 0.3f);
-    setParameter(i, 457, 0.5f);
+    applyDefaultParam(458, 1.0f); // Cutoff
+    // ADSR A=2, D=10, S=30, R=50
+    applyDefaultParam(454, 0.02f);
+    applyDefaultParam(455, 0.1f);
+    applyDefaultParam(456, 0.3f);
+    applyDefaultParam(457, 0.5f);
     // Explicitly set bits/srate to full quality
-    setParameter(i, 475, 0.0f); // Bits (0=Full)
-    setParameter(i, 476, 0.0f); // Srate (0=Full)
+    applyDefaultParam(475, 0.0f); // Bits (0=Full)
+    applyDefaultParam(476, 0.0f); // Srate (0=Full)
   } else if (type == 3) {       // Granular
     mTracks[i].granularEngine.resetToDefaults();
 
-    // Explicitly reset ALL parameters to match Engine defaults
-    // This ensures that when "Restore Patch" is clicked, everything resets
-    // and the UI (via getAllTrackParameters) reflects it.
-
     // Core (Window)
-    setParameter(i, 400, 0.5f); // Position
-    setParameter(i, 401, 1.0f); // Speed
-    setParameter(i, 406, 0.2f); // Grain Size
-    setParameter(i, 407, 0.5f); // Density
-    setParameter(i, 415, 0.0f); // Spray
-    setParameter(i, 429, 0.4f); // Gain
+    applyDefaultParam(400, 0.5f); // Position
+    applyDefaultParam(401, 1.0f); // Speed
+    applyDefaultParam(406, 0.2f); // Grain Size
+    applyDefaultParam(407, 0.5f); // Density
+    applyDefaultParam(415, 0.0f); // Spray
+    applyDefaultParam(429, 0.4f); // Gain
 
     // ADSR (Main) - 425-428
-    setParameter(i, 425, 0.01f); // Attack (Main)
-    setParameter(i, 426, 0.1f);  // Decay
-    setParameter(i, 427, 1.0f);  // Sustain
-    setParameter(i, 428, 0.2f);  // Release
+    applyDefaultParam(425, 0.01f); // Attack (Main)
+    applyDefaultParam(426, 0.1f);  // Decay
+    applyDefaultParam(427, 1.0f);  // Sustain
+    applyDefaultParam(428, 0.2f);  // Release
 
-    // Grain Envelope - 408-409 (Not typically exposed but good to reset)
-    setParameter(i, 408, 0.5f);
-    setParameter(i, 409, 0.5f);
+    // Grain Envelope - 408-409
+    applyDefaultParam(408, 0.5f);
+    applyDefaultParam(409, 0.5f);
 
     // Pitch & Mod
-    setParameter(i, 410, 1.0f); // Pitch
-    setParameter(i, 416, 0.0f); // Detune
-    setParameter(i, 355, 0.0f); // Glide
-    setParameter(i, 417, 0.0f); // Random Timing
+    applyDefaultParam(410, 1.0f); // Pitch
+    applyDefaultParam(416, 0.0f); // Detune
+    applyDefaultParam(355, 0.0f); // Glide
+    applyDefaultParam(417, 0.0f); // Random Timing
 
     // Behavior
-    setParameter(i, 420, 0.0f); // Reverse Prob
-    setParameter(i, 419, 0.5f); // Width
-    setParameter(i, 418, 0.2f); // Grain Count (approx 20)
+    applyDefaultParam(420, 0.0f); // Reverse Prob
+    applyDefaultParam(419, 0.5f); // Width
+    applyDefaultParam(418, 0.2f); // Grain Count
 
-    // LFOs (Reset all to 0/Basic)
     // LFO 1 (402-405)
-    setParameter(i, 402, 0.0f);
-    setParameter(i, 403, 0.1f);
-    setParameter(i, 404, 0.0f);
-    setParameter(i, 405, 0.0f);
+    applyDefaultParam(402, 0.0f);
+    applyDefaultParam(403, 0.1f);
+    applyDefaultParam(404, 0.0f);
+    applyDefaultParam(405, 0.0f);
     // LFO 2 (411-414)
-    setParameter(i, 411, 0.0f);
-    setParameter(i, 412, 0.1f);
-    setParameter(i, 413, 0.0f);
-    setParameter(i, 414, 0.0f);
+    applyDefaultParam(411, 0.0f);
+    applyDefaultParam(412, 0.1f);
+    applyDefaultParam(413, 0.0f);
+    applyDefaultParam(414, 0.0f);
     // LFO 3 (421-424)
-    setParameter(i, 421, 0.0f);
-    setParameter(i, 422, 0.1f);
-    setParameter(i, 423, 0.0f);
-    setParameter(i, 424, 0.0f);
+    applyDefaultParam(421, 0.0f);
+    applyDefaultParam(422, 0.1f);
+    applyDefaultParam(423, 0.0f);
+    applyDefaultParam(424, 0.0f);
 
-    setParameter(i, 350, 1.0f);  // Use Env
+    applyDefaultParam(350, 1.0f);  // Use Env
   } else if (type == 2) {        // Sampler
-    setParameter(i, 330, 0.0f);  // Start
-    setParameter(i, 331, 1.0f);  // End
-    setParameter(i, 300, 0.5f);  // Pitch (Normal / 50%)
-    setParameter(i, 301, 0.25f); // Stretch (1.0x / 25%)
-    setParameter(i, 302, 0.5f);  // Speed (1.0x)
-    setParameter(i, 350, 1.0f);  // Use Envelope: True
-    setParameter(i, 341, 0.5f);  // Speed UI Sync
-    setParameter(i, 310, 0.01f); // Attack
-    setParameter(i, 311, 0.5f);  // Decay
-    setParameter(i, 312, 1.0f);  // Sustain
-    setParameter(i, 313, 0.2f);  // Release
+    applyDefaultParam(330, 0.0f);  // Start
+    applyDefaultParam(331, 1.0f);  // End
+    applyDefaultParam(300, 0.5f);  // Pitch (Normal / 50%)
+    applyDefaultParam(301, 0.25f); // Stretch (1.0x / 25%)
+    applyDefaultParam(302, 0.5f);  // Speed (1.0x)
+    applyDefaultParam(350, 1.0f);  // Use Envelope: True
+    applyDefaultParam(341, 0.5f);  // Speed UI Sync
+    applyDefaultParam(310, 0.01f); // Attack
+    applyDefaultParam(311, 0.5f);  // Decay
+    applyDefaultParam(312, 1.0f);  // Sustain
+    applyDefaultParam(313, 0.2f);  // Release
   } else {
-    setParameter(i, 350, 1.0f); // Default Env usage True
+    applyDefaultParam(350, 1.0f); // Default Env usage True
   }
 
-  clearSequencer(i);
+  clearSequencerLocked(i);
 }
 
 void AudioEngineCore::setupTracks() {
@@ -524,8 +542,10 @@ void AudioEngineCore::triggerNoteLocked(int trackIndex, int note, int velocity,
       return;
 
     if (track.engineType == 7) {
-      enqueueMidiEvent(0x90, track.midiOutChannel - 1, note, velocity,
-                       trackIndex);
+      if (!mOfflineRendering.load(std::memory_order_relaxed)) {
+        enqueueMidiEvent(0x90, track.midiOutChannel - 1, note, velocity,
+                         trackIndex);
+      }
       track.isActive = true;
       return;
     }
@@ -818,8 +838,7 @@ void AudioEngineCore::setParameter(int trackIndex, int parameterId, float value,
   cmd.value = value;
   cmd.immediate = immediate;
 
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setParameterPreview(int trackIndex, int parameterId,
@@ -830,8 +849,7 @@ void AudioEngineCore::setParameterPreview(int trackIndex, int parameterId,
   cmd.data1 = parameterId;
   cmd.value = value;
 
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::updateEngineParameter(int trackIndex, int parameterId,
@@ -1287,14 +1305,13 @@ int AudioEngineCore::resolveVoiceNote(int trackIndex, int note) const {
 }
 
 void AudioEngineCore::processCommands() {
-  std::vector<AudioCommand> todo;
   {
-    std::lock_guard<std::mutex> lock(mCommandLock);
-    if (mCommandQueue.empty())
+    std::unique_lock<std::mutex> lock(mCommandLock, std::try_to_lock);
+    if (!lock.owns_lock() || mCommandQueue.empty())
       return;
-    todo.swap(mCommandQueue);
+    mCommandScratch.swap(mCommandQueue);
   }
-  for (const auto &cmd : todo) {
+  for (auto &cmd : mCommandScratch) {
     switch (cmd.type) {
     case AudioCommand::NOTE_ON:
       triggerNoteLocked(cmd.trackIndex, cmd.data1, (int)cmd.value, false);
@@ -1325,7 +1342,7 @@ void AudioEngineCore::processCommands() {
       if (cmd.trackIndex >= 0 && cmd.trackIndex < (int)mTracks.size()) {
         if (mTracks[cmd.trackIndex].engineType != cmd.data1) {
           mTracks[cmd.trackIndex].engineType = cmd.data1;
-          initTrack(cmd.trackIndex);
+          applyTrackDefaultsLocked(cmd.trackIndex);
         }
       }
       break;
@@ -1592,9 +1609,23 @@ void AudioEngineCore::processCommands() {
                                                              cmd.sliceEnds);
       }
       break;
-      break;
     }
   }
+  {
+    std::unique_lock<std::mutex> retLock(mCommandLock, std::try_to_lock);
+    if (retLock.owns_lock()) {
+      for (auto &cmd : mCommandScratch) {
+        if (mRetiredCommands.size() >= 256)
+          break;
+        if (!cmd.notes.empty() || !cmd.noteOffsets.empty() ||
+            !cmd.noteVelocities.empty() || !cmd.steps.empty() ||
+            !cmd.sliceStarts.empty() || !cmd.sliceEnds.empty()) {
+          mRetiredCommands.push_back(std::move(cmd));
+        }
+      }
+    }
+  }
+  mCommandScratch.clear();
 }
 
 // Consolidated Global Parameter Logic
@@ -1949,7 +1980,9 @@ void AudioEngineCore::releaseNoteLocked(int trackIndex, int note,
   if (trackIndex >= 0 && trackIndex < mTracks.size()) {
     Track &track = mTracks[trackIndex];
     if (track.engineType == 7) {
-      enqueueMidiEvent(0x80, track.midiOutChannel - 1, note, 0, trackIndex);
+      if (!mOfflineRendering.load(std::memory_order_relaxed)) {
+        enqueueMidiEvent(0x80, track.midiOutChannel - 1, note, 0, trackIndex);
+      }
       track.isActive = false;
     } else {
       if (!isSequencerTrigger) {
@@ -2044,63 +2077,13 @@ void AudioEngineCore::releaseNoteLocked(int trackIndex, int note,
   }
 }
 
-void AudioEngineCore::render(float *audioData, int32_t numFrames) {
+void AudioEngineCore::stepAndRenderBlockLocked(float *blockOut, int framesToDo,
+                                               float samplesPerStep,
+                                               bool offlineExport) {
+  // Unified Processing Block (Control + Audio + NoteOff)
+  // mLock is held by the caller (render RT try_lock or renderToWav offline lock).
 
-  // --- No Global Lock Here ---
-
-  auto start = std::chrono::steady_clock::now();
-  float *output = static_cast<float *>(audioData);
-  int numChannels = 2; // Fixed Stereo for Core
-
-  memset(output, 0, numFrames * numChannels * sizeof(float));
-
-  if (mStartupFrames > 0) {
-    mStartupFrames -= numFrames;
-    return;
-  }
-
-  const int kBlockSize = 256;
-
-  // Local snapshots of atomic parameters to ensure consistency within this block
-  const float currentBpm = mBpm.load(std::memory_order_relaxed);
-  const double currentSampleRate = mSampleRate.load(std::memory_order_relaxed);
-
-  float samplesPerStep =
-      (static_cast<float>(currentSampleRate) * 15.0f) / (std::max(1.0f, currentBpm));
-  // Safety: Prevent near-infinite loops if BPM is crazy high
-  if (samplesPerStep < 12.0f)
-    samplesPerStep = 12.0f;
-  
-  // Optimization: Only store if it changed significantly (prevents unnecessary cache invalidation)
-  if (std::abs(mSamplesPerStep.load(std::memory_order_relaxed) - samplesPerStep) > 0.001f) {
-    mSamplesPerStep.store(samplesPerStep, std::memory_order_relaxed);
-  }
-
-  // --- No Mutex Needed Here (v3.1.27: Decoupled) ---
-  // Parameter updates are now atomic (std::atomic<float>) and Note events
-  // use the thread-safe mCommandQueue. The audio thread is now wait-free.
-
-  // --- BLOCK-LEVEL JITTER CORRECTION (Fixes 5-25Hz flickering) ---
-  bool inputNeeded = isInputNeeded();
-  if (inputNeeded) {
-    uint32_t writePos = mInputWritePtr.load();
-    int32_t currentDist = static_cast<int32_t>(writePos - mInputReadPtr);
-    if (currentDist < 512 || currentDist > 8000) {
-      // Jump to safe middle ground if we drift too far or get too close
-      mInputReadPtr = (writePos - 2048);
-    }
-  }
-
-  processCommands();
-
-  for (int frameIdx = 0; frameIdx < numFrames; frameIdx += kBlockSize) {
-    int framesToDo = std::min(kBlockSize, numFrames - frameIdx);
-
-    {
-      // Unified Processing Block (Control + Audio + NoteOff)
-      // mLock is already held by the outer onAudioReady scope.
-
-      double scLocal = mSampleCount.load(std::memory_order_relaxed);
+  double scLocal = mSampleCount.load(std::memory_order_relaxed);
       scLocal += framesToDo;
       const int patternLen = mPatternLength.load(std::memory_order_relaxed);
       while (scLocal >= samplesPerStep && samplesPerStep > 0.0f) {
@@ -2160,7 +2143,7 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
                 track.chainSlots[track.currentChainSlot].hasSequence = true;
 
                 // 2. SIGNAL FOR BACKGROUND SAVE TO FILE (if recording)
-                if (mIsRecording) {
+                if (mIsRecording && !offlineExport) {
                   enqueuePatternSaveEvent(t, track.currentChainSlot);
                 }
               }
@@ -2173,7 +2156,7 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
                 searchCount++;
               } while (
                   searchCount < 16 && !track.chainSlots[nextSlot].hasSequence &&
-                  !mIsRecording); // If recording, even empty slots are fine!
+                  (!mIsRecording || offlineExport)); // If recording, even empty slots are fine!
 
               if (nextSlot != track.currentChainSlot) {
                 track.currentChainSlot = nextSlot;
@@ -2508,8 +2491,61 @@ void AudioEngineCore::render(float *audioData, int32_t numFrames) {
       }
 
       // Audio Block Rendering
-      renderStereo(&output[frameIdx * numChannels], framesToDo);
+      renderStereoInternal(blockOut, framesToDo);
+}
+
+void AudioEngineCore::render(float *audioData, int32_t numFrames) {
+  float *output = static_cast<float *>(audioData);
+  const int numChannels = 2; // Fixed Stereo for Core
+
+  memset(output, 0, static_cast<size_t>(numFrames) * numChannels * sizeof(float));
+
+  if (mOfflineRendering.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::unique_lock<std::recursive_mutex> rtLock(mLock, std::try_to_lock);
+  if (!rtLock.owns_lock()) {
+    return;
+  }
+
+  if (mStartupFrames > 0) {
+    mStartupFrames -= numFrames;
+    return;
+  }
+
+  auto start = std::chrono::steady_clock::now();
+  const int kBlockSize = 256;
+
+  // Local snapshots of atomic parameters to ensure consistency within this block
+  const float currentBpm = mBpm.load(std::memory_order_relaxed);
+  const double currentSampleRate = mSampleRate.load(std::memory_order_relaxed);
+
+  float samplesPerStep =
+      (static_cast<float>(currentSampleRate) * 15.0f) / (std::max(1.0f, currentBpm));
+  // Safety: Prevent near-infinite loops if BPM is crazy high
+  if (samplesPerStep < 12.0f)
+    samplesPerStep = 12.0f;
+
+  // Optimization: Only store if it changed significantly (prevents unnecessary cache invalidation)
+  if (std::abs(mSamplesPerStep.load(std::memory_order_relaxed) - samplesPerStep) > 0.001f) {
+    mSamplesPerStep.store(samplesPerStep, std::memory_order_relaxed);
+  }
+
+  // --- BLOCK-LEVEL JITTER CORRECTION (Fixes 5-25Hz flickering) ---
+  if (isInputNeeded()) {
+    uint32_t writePos = mInputWritePtr.load();
+    int32_t currentDist = static_cast<int32_t>(writePos - mInputReadPtr);
+    if (currentDist < 512 || currentDist > 8000) {
+      mInputReadPtr = (writePos - 2048);
     }
+  }
+
+  processCommands();
+
+  for (int frameIdx = 0; frameIdx < numFrames; frameIdx += kBlockSize) {
+    int framesToDo = std::min(kBlockSize, numFrames - frameIdx);
+    stepAndRenderBlockLocked(&output[frameIdx * numChannels], framesToDo,
+                             samplesPerStep, false);
 
     // Push to recorder (Sampler/Granular) - PRE-ALLOCATED v3.1.37
     if (mIsRecordingSample && mRecordingTrackIndex >= 0 &&
@@ -2580,8 +2616,7 @@ void AudioEngineCore::triggerNote(int trackIndex, int note, int velocity) {
   cmd.trackIndex = trackIndex;
   cmd.data1 = note;
   cmd.value = static_cast<float>(velocity);
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::releaseNote(int trackIndex, int note) {
@@ -2589,8 +2624,7 @@ void AudioEngineCore::releaseNote(int trackIndex, int note) {
   cmd.type = AudioCommand::NOTE_OFF;
   cmd.trackIndex = trackIndex;
   cmd.data1 = note;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 // ... COPY OF OTHER METHODS ...
@@ -2600,8 +2634,7 @@ void AudioEngineCore::setArpRate(int trackIndex, float rate, int divisionMode) {
   cmd.trackIndex = trackIndex;
   cmd.value = rate;
   cmd.data1 = divisionMode;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setArpStrum(int trackIndex, float strum) {
@@ -2609,8 +2642,7 @@ void AudioEngineCore::setArpStrum(int trackIndex, float strum) {
   cmd.type = AudioCommand::SET_ARP_STRUM;
   cmd.trackIndex = trackIndex;
   cmd.value = strum;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setStep(int trackIndex, int stepIndex, bool active,
@@ -2635,8 +2667,7 @@ void AudioEngineCore::setStep(int trackIndex, int stepIndex, bool active,
   cmd.noteOffsets = noteOffsets;
   cmd.noteVelocities = noteVelocities;
 
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::getFxSends(int trackIndex, float *dest) {
@@ -2696,8 +2727,7 @@ void AudioEngineCore::setTempo(float bpm) {
   AudioCommand cmd;
   cmd.type = AudioCommand::SET_TEMPO;
   cmd.value = bpm;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
   for (int i = 0; i < 6; ++i) {
     mLfos[i].setBpm(bpm);
   }
@@ -2798,8 +2828,7 @@ void AudioEngineCore::setSwing(float swing) {
   AudioCommand cmd;
   cmd.type = AudioCommand::SET_SWING;
   cmd.value = swing;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackHumanize(int trackIndex, float amount) {
@@ -2807,8 +2836,7 @@ void AudioEngineCore::setTrackHumanize(int trackIndex, float amount) {
   cmd.type = AudioCommand::SET_TRACK_HUMANIZE;
   cmd.trackIndex = trackIndex;
   cmd.value = amount;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setPatternLength(int trackIndex, int length) {
@@ -2816,8 +2844,7 @@ void AudioEngineCore::setPatternLength(int trackIndex, int length) {
   cmd.type = AudioCommand::SET_PATTERN_LENGTH;
   cmd.trackIndex = trackIndex;
   cmd.data1 = length;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setPlaybackDirection(int trackIndex, int direction) {
@@ -3549,14 +3576,18 @@ void AudioEngineCore::setSoundFontMapping(int trackIndex, int knobIndex,
   }
 }
 
-void AudioEngineCore::clearSequencer(int trackIndex) {
-  std::lock_guard<std::recursive_mutex> lock(mLock);
-  if (trackIndex >= 0 && trackIndex < mTracks.size()) {
+void AudioEngineCore::clearSequencerLocked(int trackIndex) {
+  if (trackIndex >= 0 && trackIndex < (int)mTracks.size()) {
     mTracks[trackIndex].sequencer.clear();
     for (int i = 0; i < 16; ++i) {
       mTracks[trackIndex].drumSequencers[i].clear();
     }
   }
+}
+
+void AudioEngineCore::clearSequencer(int trackIndex) {
+  std::lock_guard<std::recursive_mutex> lock(mLock);
+  clearSequencerLocked(trackIndex);
 }
 
 void AudioEngineCore::setMasterVolume(float volume) {
@@ -3924,7 +3955,12 @@ void AudioEngineCore::pushInputSamples(const float *data, int numFrames,
 }
 
 void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
-  // Lock handled by onAudioReady caller
+  std::lock_guard<std::recursive_mutex> lock(mLock);
+  renderStereoInternal(outBuffer, numFrames);
+}
+
+void AudioEngineCore::renderStereoInternal(float *outBuffer, int numFrames) {
+  // Lock handled by caller (mLock)
   // Master volume and safety
   float masterVol = mMasterVolume.load(std::memory_order_relaxed);
   if (!std::isfinite(masterVol))
@@ -4618,62 +4654,116 @@ void AudioEngineCore::renderStereo(float *outBuffer, int numFrames) {
 }
 
 void AudioEngineCore::renderToWav(int numCycles, const std::string &path) {
-  std::lock_guard<std::recursive_mutex> lock(mLock);
+  if (numCycles <= 0)
+    return;
 
-  // Offline rendering logic
-  int framesPerCycle = mSamplesPerStep * 16; // One bar (16 steps)
-  int totalFrames = framesPerCycle * numCycles;
-  std::vector<float> output(totalFrames * 2);
+  std::vector<float> output;
+  int exportSampleRate = 48000;
 
-  // Reset sequence state for export
-  mSampleCount.store(0, std::memory_order_relaxed);
-  // --- High Priority: Audio Rendering ---
-  int framesRendered = 0;
-  while (framesRendered < totalFrames) {
-    int chunk = std::min(64, totalFrames - framesRendered);
-
-    // Lock only for the minimum duration needed to update state or commands
-    {
-      std::lock_guard<std::recursive_mutex> lock(mLock);
-      processCommands();
-
-      // Check for next step trigger
-      double scExport = mSampleCount.load(std::memory_order_relaxed);
-      double spsExport = mSamplesPerStep.load(std::memory_order_relaxed);
-      if (scExport >= spsExport) {
-        scExport -= spsExport;
-        mSampleCount.store(scExport, std::memory_order_relaxed);
-        mGlobalStepIndex = (mGlobalStepIndex + 1) % mPatternLength.load(std::memory_order_relaxed);
-
-        // Advance sequencers
-        for (int t = 0; t < (int)mTracks.size(); ++t) {
-          if (mTracks[t].isActive) {
-            mTracks[t].sequencer.advance();
-            const Step &s = mTracks[t].sequencer.getCurrentStep();
-            if (s.active) {
-              // Trigger logic here... simplified for stability
-              triggerNoteLocked(t, 60, 100, true);
-            }
-          }
-        }
+  {
+    struct OfflineRenderGuard {
+      std::atomic<bool> &flag;
+      explicit OfflineRenderGuard(std::atomic<bool> &f) : flag(f) {
+        flag.store(true, std::memory_order_release);
       }
-    } // Unlock immediately after state update
+      ~OfflineRenderGuard() { flag.store(false, std::memory_order_release); }
+    } offlineGuard(mOfflineRendering);
 
-    // Render Audio (Lock is re-acquired inside renderStereo only if needed?
-    // Actually renderStereo accesses mTracks heavily, so it probably NEEDS
-    // safety. However, locking for the WHOLE block causes glitches. The
-    // "Shield" strategy: Hold lock during render, but check it's not held
-    // too long. For now, simplicity = safety.
-    {
-      std::lock_guard<std::recursive_mutex> lock(mLock);
-      renderStereo(&output[framesRendered * 2], chunk);
+    std::lock_guard<std::recursive_mutex> lock(mLock);
+    processCommands();
+
+    exportSampleRate = std::max(
+        8000, static_cast<int>(
+                  std::lround(mSampleRate.load(std::memory_order_relaxed))));
+    const float currentBpm =
+        std::max(1.0f, mBpm.load(std::memory_order_relaxed));
+    const float samplesPerStep = std::max(
+        12.0f, (static_cast<float>(exportSampleRate) * 15.0f) / currentBpm);
+    const int framesPerCycle =
+        std::max(1, static_cast<int>(std::lround(samplesPerStep * 16.0f)));
+    const int totalFrames = framesPerCycle * numCycles;
+    output.assign(static_cast<size_t>(totalFrames) * 2, 0.0f);
+
+    const bool wasPlaying = mIsPlaying.load(std::memory_order_relaxed);
+    const bool wasRecording = mIsRecording.load(std::memory_order_relaxed);
+    const double savedSampleCount =
+        mSampleCount.load(std::memory_order_relaxed);
+    const int savedGlobalStep =
+        mGlobalStepIndex.load(std::memory_order_relaxed);
+
+    struct SavedTrackState {
+      bool wasActive = false;
+      double stepCountdown = 0.0;
+      double arpCountdown = 0.0;
+      int internalStepIndex = 0;
+      int currentChainSlot = 0;
+      Sequencer::CursorState seqCursor;
+      std::array<Sequencer::CursorState, 16> drumCursors;
+    };
+    std::vector<SavedTrackState> savedTracks(mTracks.size());
+    for (size_t t = 0; t < mTracks.size(); ++t) {
+      Track &tr = mTracks[t];
+      savedTracks[t].wasActive = tr.isActive;
+      savedTracks[t].stepCountdown = tr.mStepCountdown;
+      savedTracks[t].arpCountdown = tr.mArpCountdown;
+      savedTracks[t].internalStepIndex = tr.mInternalStepIndex;
+      savedTracks[t].currentChainSlot = tr.currentChainSlot;
+      savedTracks[t].seqCursor = tr.sequencer.getCursorState();
+      for (int d = 0; d < 16; ++d) {
+        savedTracks[t].drumCursors[d] = tr.drumSequencers[d].getCursorState();
+      }
     }
 
-    framesRendered += chunk;
-    mSampleCount.store(mSampleCount.load(std::memory_order_relaxed) + chunk, std::memory_order_relaxed);
+    panic();
+    mSampleCount.store(0.0, std::memory_order_relaxed);
+    mGlobalStepIndex.store(0, std::memory_order_relaxed);
+    mIsPlaying.store(true, std::memory_order_relaxed);
+    mIsRecording.store(false, std::memory_order_relaxed);
+
+    for (auto &tr : mTracks) {
+      tr.mStepCountdown = 0.0;
+      tr.mArpCountdown = 0.0;
+      tr.mInternalStepIndex = 0;
+      tr.mPendingNotes.clear();
+      tr.mPendingParams.clear();
+      tr.sequencer.reset();
+      for (int d = 0; d < 16; ++d) {
+        tr.drumSequencers[d].reset();
+      }
+    }
+
+    for (int framesRendered = 0; framesRendered < totalFrames;) {
+      int chunk = std::min(256, totalFrames - framesRendered);
+      stepAndRenderBlockLocked(
+          &output[static_cast<size_t>(framesRendered) * 2], chunk,
+          samplesPerStep, true);
+      framesRendered += chunk;
+    }
+
+    panic();
+    mIsPlaying.store(wasPlaying, std::memory_order_relaxed);
+    mIsRecording.store(wasRecording, std::memory_order_relaxed);
+    mSampleCount.store(savedSampleCount, std::memory_order_relaxed);
+    mGlobalStepIndex.store(savedGlobalStep, std::memory_order_relaxed);
+    for (size_t t = 0; t < mTracks.size(); ++t) {
+      Track &tr = mTracks[t];
+      tr.isActive = savedTracks[t].wasActive;
+      tr.mStepCountdown = savedTracks[t].stepCountdown;
+      tr.mArpCountdown = savedTracks[t].arpCountdown;
+      tr.mInternalStepIndex = savedTracks[t].internalStepIndex;
+      tr.currentChainSlot = savedTracks[t].currentChainSlot;
+      tr.sequencer.setCursorState(savedTracks[t].seqCursor);
+      for (int d = 0; d < 16; ++d) {
+        tr.drumSequencers[d].setCursorState(savedTracks[t].drumCursors[d]);
+      }
+      if (t < 8) {
+        mTrackCurrentStep[t].store(tr.sequencer.getCurrentStepIndex(),
+                                   std::memory_order_relaxed);
+      }
+    }
   }
 
-  WavFileUtils::writeWav(path, output, 48000, 2, {});
+  WavFileUtils::writeWav(path, output, exportSampleRate, 2, {});
 }
 
 void AudioEngineCore::loadWavetable(int trackIndex, const std::string &path) {
@@ -4716,8 +4806,7 @@ void AudioEngineCore::setTrackVolume(int trackIndex, float volume) {
   cmd.type = AudioCommand::SET_TRACK_VOLUME;
   cmd.trackIndex = trackIndex;
   cmd.value = volume;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackActive(int trackIndex, bool active) {
@@ -4725,8 +4814,7 @@ void AudioEngineCore::setTrackActive(int trackIndex, bool active) {
   cmd.type = AudioCommand::SET_TRACK_ACTIVE;
   cmd.trackIndex = trackIndex;
   cmd.bValue = active;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackDisabled(int trackIndex, bool disabled) {
@@ -4734,8 +4822,7 @@ void AudioEngineCore::setTrackDisabled(int trackIndex, bool disabled) {
   cmd.type = AudioCommand::SET_TRACK_DISABLED;
   cmd.trackIndex = trackIndex;
   cmd.bValue = disabled;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackPan(int trackIndex, float pan) {
@@ -4743,8 +4830,7 @@ void AudioEngineCore::setTrackPan(int trackIndex, float pan) {
   cmd.type = AudioCommand::SET_TRACK_PAN;
   cmd.trackIndex = trackIndex;
   cmd.value = pan;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setPadMod(int trackIndex, float value) {
@@ -4752,8 +4838,7 @@ void AudioEngineCore::setPadMod(int trackIndex, float value) {
   cmd.type = AudioCommand::SET_PAD_MOD;
   cmd.trackIndex = trackIndex;
   cmd.value = value;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::beginVoicePadMod(int trackIndex, int note) {
@@ -4761,8 +4846,7 @@ void AudioEngineCore::beginVoicePadMod(int trackIndex, int note) {
   cmd.type = AudioCommand::SET_VOICE_MOD_BEGIN;
   cmd.trackIndex = trackIndex;
   cmd.data1 = note;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setVoicePadMod(int trackIndex, int note, float normX,
@@ -4773,8 +4857,7 @@ void AudioEngineCore::setVoicePadMod(int trackIndex, int note, float normX,
   cmd.data1 = note;
   cmd.value = normX;
   cmd.gate = normY;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::endVoicePadMod(int trackIndex, int note) {
@@ -4782,8 +4865,7 @@ void AudioEngineCore::endVoicePadMod(int trackIndex, int note) {
   cmd.type = AudioCommand::SET_VOICE_MOD_END;
   cmd.trackIndex = trackIndex;
   cmd.data1 = note;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setPadModRouting(int trackIndex, int xDest, float xInt,
@@ -4796,8 +4878,7 @@ void AudioEngineCore::setPadModRouting(int trackIndex, int xDest, float xInt,
   cmd.value = xInt;
   cmd.gate = yInt;
   cmd.bValue = polyMode;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackMute(int trackIndex, bool muted) {
@@ -4805,8 +4886,7 @@ void AudioEngineCore::setTrackMute(int trackIndex, bool muted) {
   cmd.type = AudioCommand::SET_TRACK_MUTE;
   cmd.trackIndex = trackIndex;
   cmd.bValue = muted;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setTrackSolo(int trackIndex, bool soloed) {
@@ -4814,8 +4894,7 @@ void AudioEngineCore::setTrackSolo(int trackIndex, bool soloed) {
   cmd.type = AudioCommand::SET_TRACK_SOLO;
   cmd.trackIndex = trackIndex;
   cmd.bValue = soloed;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setEngineType(int trackIndex, int type) {
@@ -4823,8 +4902,7 @@ void AudioEngineCore::setEngineType(int trackIndex, int type) {
   cmd.type = AudioCommand::SET_ENGINE_TYPE;
   cmd.trackIndex = trackIndex;
   cmd.data1 = type;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 void AudioEngineCore::loadSoundFont(int trackIndex, const std::string &path) {
   if (trackIndex >= 0 && trackIndex < (int)mTracks.size()) {
@@ -4874,8 +4952,7 @@ void AudioEngineCore::setSlices(int trackIndex, const std::vector<int> &starts, 
   cmd.trackIndex = trackIndex;
   cmd.sliceStarts = starts;
   cmd.sliceEnds = ends;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::getFxChain(int *destination) {
@@ -4941,8 +5018,7 @@ void AudioEngineCore::setChainEnabled(int trackIndex, bool enabled) {
   cmd.type = AudioCommand::SET_CHAIN_ENABLED;
   cmd.trackIndex = trackIndex;
   cmd.bValue = enabled;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setChainLength(int trackIndex, int length) {
@@ -4950,8 +5026,7 @@ void AudioEngineCore::setChainLength(int trackIndex, int length) {
   cmd.type = AudioCommand::SET_CHAIN_LENGTH;
   cmd.trackIndex = trackIndex;
   cmd.data1 = length;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setChainSlot(int trackIndex, int slotIndex, int laneIndex, const std::vector<Step> &steps) {
@@ -4961,8 +5036,7 @@ void AudioEngineCore::setChainSlot(int trackIndex, int slotIndex, int laneIndex,
   cmd.data1 = slotIndex;
   cmd.laneIndex = laneIndex;
   cmd.steps = steps;
-  std::lock_guard<std::mutex> lock(mCommandLock);
-  mCommandQueue.push_back(cmd);
+  enqueueCommand(std::move(cmd));
 }
 
 void AudioEngineCore::setSlicePosition(int trackIndex, int sliceIndex,
@@ -4989,8 +5063,5 @@ void AudioEngineCore::setTrackProbability(int trackIndex, float probability) {
   cmd.type = AudioCommand::SET_TRACK_PROBABILITY;
   cmd.trackIndex = trackIndex;
   cmd.value = probability;
-  {
-    std::lock_guard<std::mutex> lock(mCommandLock);
-    mCommandQueue.push_back(cmd);
-  }
+  enqueueCommand(std::move(cmd));
 }

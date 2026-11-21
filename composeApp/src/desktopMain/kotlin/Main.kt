@@ -54,7 +54,7 @@ fun main() = application {
     }
     viewModel.midiRouter.setMidiSender(midiManager::sendMidi)
     viewModel.attachMidiManager(midiManager)
-    val audioCapture = remember { com.groovebox.DesktopAudioCapture() }
+    val audioCapture = remember { com.groovebox.DesktopAudioCapture(nativeLib) }
 
     val windowState = rememberWindowState(
         width = 1200.dp,
@@ -176,7 +176,6 @@ fun main() = application {
                 for (i in 0 until 8) { nativeLib.clearSequencer(i) }
 
                 nativeLib.start()
-                audioCapture.startCapture()
             }
             viewModel.syncWithNative()
         }
@@ -184,6 +183,7 @@ fun main() = application {
         DisposableEffect(Unit) {
             onDispose {
                 audioCapture.stopCapture()
+                viewModel.close()
                 midiManager.close()
                 nativeLib.stop()
             }
@@ -192,7 +192,10 @@ fun main() = application {
         MainScreen(
             viewModel = viewModel,
             nativeLib = nativeLib,
-            midiManager = midiManager
+            midiManager = midiManager,
+            onRecordingSourceChange = { src ->
+                if (src == 2) audioCapture.startCapture() else audioCapture.stopCapture()
+            }
         )
     }
 }

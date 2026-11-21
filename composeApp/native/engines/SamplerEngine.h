@@ -93,8 +93,11 @@ public:
     }
   };
 
+  static constexpr size_t MAX_RECORDING_SAMPLES = 48000 * 60;
+
   SamplerEngine() {
     mVoices.resize(16);
+    mRecordingBuffer.reserve(48000 * 10);
     for (auto &v : mVoices)
       v.reset();
   }
@@ -328,7 +331,9 @@ public:
 
   void pushSample(float sample) {
     // During recording, accumulate in recording buffer
-    std::lock_guard<std::mutex> lock(mRecordingLock);
+    std::unique_lock<std::mutex> lock(mRecordingLock, std::try_to_lock);
+    if (!lock.owns_lock() || mRecordingBuffer.size() >= MAX_RECORDING_SAMPLES)
+      return;
     mRecordingBuffer.push_back(sample);
   }
 
@@ -338,10 +343,12 @@ public:
     int inactive = 1 - mActiveBuffer.load(std::memory_order_acquire);
     mBuffers[inactive] = std::move(mRecordingBuffer);
     mRecordingBuffer.clear();
+    mRecordingBuffer.reserve(48000 * 10);
     mActiveBuffer.store(inactive, std::memory_order_release);
   }
 
   void normalize() {
+    std::lock_guard<std::mutex> lock(mRecordingLock);
     int active = mActiveBuffer.load(std::memory_order_acquire);
     if (mBuffers[active].empty())
       return;
@@ -1236,6 +1243,8 @@ public:
     std::vector<float> points;
     if (buf.empty())
       return points;
+    std::lock_guard<std::mutex> lock(mSliceLock);
+    points.reserve(mSlices.size());
     for (const auto &s : mSlices) {
       points.push_back((float)s.start / (float)buf.size());
     }
@@ -1245,8 +1254,16 @@ public:
   void pushSamples(const float *buffer, int count) {
     if (count <= 0)
       return;
-    std::lock_guard<std::mutex> lock(mRecordingLock);
-    mRecordingBuffer.insert(mRecordingBuffer.end(), buffer, buffer + count);
+    std::unique_lock<std::mutex> lock(mRecordingLock, std::try_to_lock);
+    if (!lock.owns_lock())
+      return;
+    const size_t current = mRecordingBuffer.size();
+    const size_t remaining =
+        (current < MAX_RECORDING_SAMPLES) ? (MAX_RECORDING_SAMPLES - current) : 0;
+    const size_t toCopy = std::min(static_cast<size_t>(count), remaining);
+    if (toCopy > 0) {
+      mRecordingBuffer.insert(mRecordingBuffer.end(), buffer, buffer + toCopy);
+    }
   }
 
   std::vector<float> getAmplitudeWaveform(int numPoints) const {
@@ -1405,9 +1422,9 @@ public:
   // Double-buffering for lock-free audio
   mutable std::atomic<int> mActiveBuffer{0};
   std::vector<float> mBuffers[2];
-  std::mutex mRecordingLock;
+  mutable std::mutex mRecordingLock;
   std::vector<float> mRecordingBuffer;
-  std::mutex mSliceLock;
+  mutable std::mutex mSliceLock;
 
   std::atomic<bool> mReverse{false};
 

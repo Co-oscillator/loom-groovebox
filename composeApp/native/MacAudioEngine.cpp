@@ -2,7 +2,8 @@
 #include "DenormalDisabler.h"
 #include "Log.h"
 
-MacAudioEngine::MacAudioEngine() : mCore(std::make_unique<AudioEngineCore>()) {
+MacAudioEngine::MacAudioEngine()
+    : mCore(std::make_unique<AudioEngineCore>()), mInputBuffer(4096, 0.0f) {
     LOGD("MacAudioEngine initialized");
 }
 
@@ -11,22 +12,23 @@ MacAudioEngine::~MacAudioEngine() {
 }
 
 bool MacAudioEngine::start() {
+    std::lock_guard<std::mutex> lock(mStateMutex);
     if (mIsRunning) return true;
 
-    // Output first: playback must come up even if the microphone is
-    // unavailable. On a first launch the input unit blocks inside CoreAudio
-    // until the macOS permission prompt is answered, and that used to run
-    // before the output unit was started, leaving the app silent.
+    // Output only on start unless audio input is explicitly needed; lazily
+    // opening the input unit avoids triggering macOS mic permission at launch.
     if (!startOutput()) return false;
 
     mIsRunning = true;
     mCore->updateSampleRate(48000.0);
     LOGD("MacAudioEngine output started at 48kHz");
 
-    if (startInput()) {
-        LOGD("MacAudioEngine started successfully. Input (HAL) and Output (Default) active at 48kHz");
-    } else {
-        LOGD("MacAudioEngine: microphone input unavailable, continuing without it");
+    if (mCore->isInputNeeded()) {
+        if (startInput()) {
+            LOGD("MacAudioEngine started Input (HAL) and Output (Default) at 48kHz");
+        } else {
+            LOGD("MacAudioEngine: microphone input unavailable, continuing without it");
+        }
     }
     return true;
 }
@@ -167,9 +169,6 @@ bool MacAudioEngine::startInput() {
     status = AudioUnitSetProperty(mInputUnit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &inputCallbackStruct, sizeof(inputCallbackStruct));
     if (status != noErr) LOGD("Error setting input callback: %d", (int)status);
 
-    mInputBufferSize = 4096 * 2 * sizeof(float);
-    mInputBuffer = (float*)malloc(mInputBufferSize);
-
     status = AudioUnitInitialize(mInputUnit);
     if (status != noErr) return fail("AudioUnitInitialize failed for input unit", status);
 
@@ -180,8 +179,8 @@ bool MacAudioEngine::startInput() {
     return true;
 }
 
-void MacAudioEngine::stop() {
-    if (mInputRunning) {
+void MacAudioEngine::stopInputLocked() {
+    if (mInputRunning && mInputUnit) {
         AudioOutputUnitStop(mInputUnit);
         mInputRunning = false;
     }
@@ -190,7 +189,27 @@ void MacAudioEngine::stop() {
         AudioComponentInstanceDispose(mInputUnit);
         mInputUnit = nullptr;
     }
-    if (mOutputRunning) {
+}
+
+void MacAudioEngine::refreshInputStreamState() {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    if (!mIsRunning) return;
+    const bool needed = mCore->isInputNeeded();
+    if (needed && !mInputRunning) {
+        startInput();
+    } else if (!needed && mInputRunning) {
+        stopInputLocked();
+    }
+}
+
+void MacAudioEngine::stop() {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    stopLocked();
+}
+
+void MacAudioEngine::stopLocked() {
+    stopInputLocked();
+    if (mOutputRunning && mAudioUnit) {
         AudioOutputUnitStop(mAudioUnit);
         mOutputRunning = false;
     }
@@ -198,10 +217,6 @@ void MacAudioEngine::stop() {
         AudioUnitUninitialize(mAudioUnit);
         AudioComponentInstanceDispose(mAudioUnit);
         mAudioUnit = nullptr;
-    }
-    if (mInputBuffer) {
-        free(mInputBuffer);
-        mInputBuffer = nullptr;
     }
     mIsRunning = false;
     LOGD("MacAudioEngine stopped");
@@ -214,12 +229,15 @@ OSStatus MacAudioEngine::inputCallback(void *inRefCon,
                                      UInt32 inNumberFrames,
                                      AudioBufferList *ioData) {
     MacAudioEngine *engine = static_cast<MacAudioEngine*>(inRefCon);
-    
+    if (inNumberFrames == 0 || inNumberFrames > engine->mInputBuffer.size() || !engine->mInputUnit) {
+        return noErr;
+    }
+
     AudioBufferList bufferList;
     bufferList.mNumberBuffers = 1;
     bufferList.mBuffers[0].mNumberChannels = 1; // Mono
     bufferList.mBuffers[0].mDataByteSize = inNumberFrames * sizeof(float);
-    bufferList.mBuffers[0].mData = engine->mInputBuffer;
+    bufferList.mBuffers[0].mData = engine->mInputBuffer.data();
 
     OSStatus status = AudioUnitRender(engine->mInputUnit, ioActionFlags, inTimeStamp, 1, inNumberFrames, &bufferList);
     if (status == noErr) {

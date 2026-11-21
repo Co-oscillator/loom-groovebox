@@ -53,6 +53,24 @@ public:
     reset();
   }
 
+  struct CursorState {
+    int currentStep = 0;
+    int nextStep = 0;
+    bool needsInitialTrigger = true;
+    bool pingPongForward = true;
+  };
+
+  CursorState getCursorState() const {
+    return {mCurrentStep, mNextStep, mNeedsInitialTrigger, mPingPongForward};
+  }
+
+  void setCursorState(CursorState s) {
+    mCurrentStep = s.currentStep;
+    mNextStep = s.nextStep;
+    mNeedsInitialTrigger = s.needsInitialTrigger;
+    mPingPongForward = s.pingPongForward;
+  }
+
   void reset() {
     mCurrentStep = 0;
     mNextStep = 0;

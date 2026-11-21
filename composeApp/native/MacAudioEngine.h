@@ -5,6 +5,8 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include "AudioEngineCore.h"
 #include <memory>
+#include <mutex>
+#include <vector>
 
 class MacAudioEngine {
 public:
@@ -13,12 +15,16 @@ public:
 
     bool start();
     void stop();
+    void refreshInputStreamState();
+    int getAudioThreadTid() const { return -1; }
 
     AudioEngineCore& getCore() { return *mCore; }
 
 private:
     bool startOutput();
     bool startInput();
+    void stopInputLocked();
+    void stopLocked();
 
     static OSStatus audioCallback(void *inRefCon,
                                 AudioUnitRenderActionFlags *ioActionFlags,
@@ -27,6 +33,7 @@ private:
                                 UInt32 inNumberFrames,
                                 AudioBufferList *ioData);
 
+    std::mutex mStateMutex;
     std::unique_ptr<AudioEngineCore> mCore;
     AudioComponentInstance mAudioUnit = nullptr;
     AudioComponentInstance mInputUnit = nullptr;
@@ -35,9 +42,8 @@ private:
     bool mInputRunning = false;
     double mSampleRate = 48000.0;
     
-    // Input support
-    float* mInputBuffer = nullptr;
-    UInt32 mInputBufferSize = 0;
+    // Pre-allocated input scratch buffer owned for engine lifetime
+    std::vector<float> mInputBuffer;
 
     static OSStatus inputCallback(void *inRefCon,
                                  AudioUnitRenderActionFlags *ioActionFlags,

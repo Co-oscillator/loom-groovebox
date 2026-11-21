@@ -53,7 +53,7 @@ if(APPLE)
     add_library(loom-native-core SHARED
                 ${CORE_SOURCES}
                 MacAudioEngine.cpp
-                native-lib-desktop.cpp) # New entry point for Desktop
+                native-lib.cpp)
     
     target_include_directories(loom-native-core PRIVATE ${JNI_INCLUDE_DIRS})
     

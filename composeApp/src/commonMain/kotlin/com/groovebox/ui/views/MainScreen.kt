@@ -40,7 +40,8 @@ fun MainScreen(
     nativeLib: NativeLib,
     empledManager: EmpledManager? = null,
     midiManager: MidiManager? = null,
-    onRequestBlePermissions: (() -> Unit)? = null
+    onRequestBlePermissions: (() -> Unit)? = null,
+    onRecordingSourceChange: (Int) -> Unit = {}
 ) {
     val state = viewModel.state
     val fm1SurfaceVisible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
@@ -118,7 +119,8 @@ fun MainScreen(
                             1 -> ParametersScreen(
                                 viewModel = viewModel,
                                 trackIndex = state.selectedTrackIndex,
-                                nativeLib = nativeLib
+                                nativeLib = nativeLib,
+                                onRecordingSourceChange = onRecordingSourceChange
                             )
                             2 -> SequencerView(
                                 viewModel = viewModel,

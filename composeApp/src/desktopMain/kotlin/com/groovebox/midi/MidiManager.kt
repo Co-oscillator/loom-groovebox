@@ -45,44 +45,50 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
     actual val bleError: State<String?> = _bleError
 
     private val registry = mutableMapOf<String, Entry>()
+    private val lastActivityByDevice = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile
     private var isClosed = false
 
+    private fun runOnUi(block: () -> Unit) {
+        if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+            block()
+        } else {
+            javax.swing.SwingUtilities.invokeLater(block)
+        }
+    }
+
     private fun logToUi(msg: String) {
-        val lines = _midiLog.value.split("\n").takeLast(14).toMutableList()
-        lines.add(msg)
-        _midiLog.value = lines.joinToString("\n")
+        runOnUi {
+            val lines = _midiLog.value.split("\n").takeLast(14).toMutableList()
+            lines.add(msg)
+            _midiLog.value = lines.joinToString("\n")
+        }
     }
 
     @Volatile
     private var scanRequested = true
 
-    init {
-        // Enumerating devices opens every port, and that can block for seconds
-        // (CoreAudio probing, a device that is being reconfigured). This object
-        // is constructed from composition, so doing it here froze the window on
-        // startup. Scan from a worker instead and let the UI stay responsive.
-        Thread {
-            var lastScan = 0L
-            while (!isClosed) {
-                try {
-                    val now = System.currentTimeMillis()
-                    if (scanRequested || now - lastScan >= 3000) {
-                        scanRequested = false
-                        lastScan = now
-                        scanDevices()
-                    }
-                    Thread.sleep(200)
-                } catch (e: InterruptedException) {
-                    break
-                } catch (e: Exception) {
-                    // Ignore and retry
+    private val scanThread: Thread = Thread {
+        var lastScan = 0L
+        while (!isClosed && !Thread.currentThread().isInterrupted) {
+            try {
+                val now = System.currentTimeMillis()
+                if (scanRequested || now - lastScan >= 3000) {
+                    scanRequested = false
+                    lastScan = now
+                    scanDevices()
                 }
+                Thread.sleep(200)
+            } catch (e: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                // Ignore and retry
             }
-        }.apply {
-            isDaemon = true
-            name = "LoomMidiScan"
-            start()
         }
+    }.apply {
+        isDaemon = true
+        name = "LoomMidiScan"
+        start()
     }
 
     private fun stableId(info: javax.sound.midi.MidiDevice.Info): String {
@@ -207,9 +213,10 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
                         transmitter = transmitter,
                         receiver = receiver
                     )
-                    _deviceName.value = meta.displayName
+                    val name = meta.displayName
+                    runOnUi { _deviceName.value = name }
                     logToUi(
-                        "Connected: ${meta.displayName} " +
+                        "Connected: $name " +
                             "(${if (meta.canInput) "IN" else ""}${if (meta.canOutput) "OUT" else ""})"
                     )
                 } catch (e: Exception) {
@@ -228,20 +235,23 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
         runCatching { entry.transmitter?.close() }
         runCatching { entry.receiver?.close() }
         runCatching { entry.device.close() }
-        _deviceActivity.value = _deviceActivity.value - id
+        lastActivityByDevice.remove(id)
+        runOnUi { _deviceActivity.value = _deviceActivity.value - id }
     }
 
     private fun publishDevices() {
-        _devices.value = registry.values
+        val list = registry.values
             .map { it.info }
             .sortedBy { it.name.lowercase() }
+        runOnUi { _devices.value = list }
     }
 
     private fun markActivity(deviceId: String) {
         val now = System.currentTimeMillis()
-        val previous = _deviceActivity.value[deviceId] ?: 0L
+        val previous = lastActivityByDevice[deviceId] ?: 0L
         if (now - previous > 400) {
-            _deviceActivity.value = _deviceActivity.value + (deviceId to now)
+            lastActivityByDevice[deviceId] = now
+            runOnUi { _deviceActivity.value = _deviceActivity.value + (deviceId to now) }
         }
     }
 
@@ -348,8 +358,10 @@ actual class MidiManager(private val onMessageReceived: (ByteArray, String?) -> 
     @Synchronized
     actual fun close() {
         isClosed = true
-        synchronized(this) {
-            registry.keys.toList().forEach { closeEntry(it) }
+        scanThread.interrupt()
+        registry.keys.toList().forEach { closeEntry(it) }
+        lastActivityByDevice.clear()
+        runOnUi {
             _devices.value = emptyList()
             _deviceActivity.value = emptyMap()
         }

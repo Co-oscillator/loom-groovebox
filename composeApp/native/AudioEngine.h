@@ -3,7 +3,9 @@
 
 #include <oboe/Oboe.h>
 #include "AudioEngineCore.h"
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <android/performance_hint.h>
 #include <time.h>
 
@@ -24,10 +26,13 @@ public:
 
     void onErrorAfterClose(oboe::AudioStream *audioStream,
                            oboe::Result result) override;
-    int getAudioThreadTid() const { return mAudioThreadTid; }
+    int getAudioThreadTid() const { return mAudioThreadTid.load(std::memory_order_relaxed); }
 
 private:
-    int mAudioThreadTid = -1;
+    void stopLocked();
+
+    std::atomic<int> mAudioThreadTid{-1};
+    std::mutex mStreamMutex;
     std::unique_ptr<AudioEngineCore> mCore;
     std::shared_ptr<oboe::AudioStream> mOutputStream;
     std::shared_ptr<oboe::AudioStream> mInputStream;
@@ -35,15 +40,18 @@ private:
     typedef APerformanceHintManager* (*APHint_getManagerFn)();
     typedef APerformanceHintSession* (*APHint_createSessionFn)(APerformanceHintManager*, const int32_t*, size_t, int64_t);
     typedef int (*APHint_reportActualWorkDurationFn)(APerformanceHintSession*, int64_t);
+    typedef void (*APHint_closeSessionFn)(APerformanceHintSession*);
 
+    void* mLibAndroid = nullptr;
     APerformanceHintManager* mAdpfManager = nullptr;
     APerformanceHintSession* mAdpfSession = nullptr;
     APHint_getManagerFn mGetManagerFn = nullptr;
     APHint_createSessionFn mCreateSessionFn = nullptr;
     APHint_reportActualWorkDurationFn mReportDurationFn = nullptr;
+    APHint_closeSessionFn mCloseSessionFn = nullptr;
     
     int64_t mTargetDurationNs = 0;
-    bool mAdpfInitialized = false;
+    std::atomic<bool> mAdpfInitialized{false};
 };
 
 #endif // AUDIO_ENGINE_H

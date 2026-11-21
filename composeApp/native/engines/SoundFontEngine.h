@@ -63,26 +63,49 @@ public:
   }
 
   void load(const std::string &path) {
+    float sampleRateSnapshot = 48000.0f;
     if (mMutex) {
       std::lock_guard<std::mutex> lock(*mMutex);
-      if (mTsf)
-        tsf_close(mTsf);
-      mTsf = tsf_load_filename(path.c_str());
-      if (mTsf) {
-        tsf_set_output(mTsf, TSF_STEREO_INTERLEAVED, 48000, 0.0f);
-        tsf_channel_set_pitchrange(mTsf, 0, 24.0f); // +/- 2 octaves
-        mBufferPos = 128;                           // Force reload
-      }
+      sampleRateSnapshot = mSampleRate;
+    }
+
+    tsf *newTsf = tsf_load_filename(path.c_str());
+    if (newTsf) {
+      tsf_set_output(newTsf, TSF_STEREO_INTERLEAVED,
+                     static_cast<int>(sampleRateSnapshot), 0.0f);
+      tsf_set_max_voices(newTsf, 32);
+      tsf_channel_set_pitchrange(newTsf, 0, 24.0f); // +/- 2 octaves
+    }
+
+    tsf *oldTsf = nullptr;
+    if (mMutex) {
+      std::lock_guard<std::mutex> lock(*mMutex);
+      oldTsf = mTsf;
+      mTsf = newTsf;
+      memset(mInternalBuffer, 0, sizeof(mInternalBuffer));
+      mBufferPos = 128; // Force reload
+    } else {
+      oldTsf = mTsf;
+      mTsf = newTsf;
+      memset(mInternalBuffer, 0, sizeof(mInternalBuffer));
+      mBufferPos = 128;
+    }
+
+    if (oldTsf) {
+      tsf_close(oldTsf);
     }
   }
 
   void setSampleRate(float sr) {
-    mSampleRate = sr;
-    mEnvelope.setSampleRate(sr);
-    mFilterL.setParams(mCutoff * 10000.0f, mResonance, sr);
-    mFilterR.setParams(mCutoff * 10000.0f, mResonance, sr);
-    if (mTsf) {
-      tsf_set_output(mTsf, TSF_STEREO_INTERLEAVED, (int)sr, 0.0f);
+    if (mMutex) {
+      std::lock_guard<std::mutex> lock(*mMutex);
+      mSampleRate = sr;
+      mEnvelope.setSampleRate(sr);
+      mFilterL.setParams(mCutoff * 10000.0f, mResonance, sr);
+      mFilterR.setParams(mCutoff * 10000.0f, mResonance, sr);
+      if (mTsf) {
+        tsf_set_output(mTsf, TSF_STEREO_INTERLEAVED, (int)sr, 0.0f);
+      }
     }
   }
 
@@ -103,14 +126,23 @@ public:
   }
 
   std::string getPresetName(int presetIndex) {
-    if (mTsf && presetIndex >= 0 && presetIndex < tsf_get_presetcount(mTsf)) {
-      const char *name = tsf_get_presetname(mTsf, presetIndex);
-      return name ? std::string(name) : "Unknown";
+    if (mMutex) {
+      std::lock_guard<std::mutex> lock(*mMutex);
+      if (mTsf && presetIndex >= 0 && presetIndex < tsf_get_presetcount(mTsf)) {
+        const char *name = tsf_get_presetname(mTsf, presetIndex);
+        return name ? std::string(name) : "Unknown";
+      }
     }
     return "";
   }
 
-  int getPresetCount() { return mTsf ? tsf_get_presetcount(mTsf) : 0; }
+  int getPresetCount() {
+    if (mMutex) {
+      std::lock_guard<std::mutex> lock(*mMutex);
+      return mTsf ? tsf_get_presetcount(mTsf) : 0;
+    }
+    return 0;
+  }
 
   void noteOn(int note, int velocity) {
     if (mMutex && mTsf) {
@@ -140,53 +172,58 @@ public:
   }
 
   void render(float *left, float *right, int numFrames) {
-    if (mMutex && mTsf) {
-      std::lock_guard<std::mutex> lock(*mMutex);
-      if (tsf_active_voice_count(mTsf) == 0 && !mEnvelope.isActive() &&
-          mBufferPos >= mBufferFrames) {
-        std::fill(left, left + numFrames, 0.0f);
-        std::fill(right, right + numFrames, 0.0f);
-        return;
-      }
-      if (mGlide > 0.001f) {
-        float glideTimeSamples = mGlide * mSampleRate * 0.5f;
-        float glideAlpha = 1.0f / (glideTimeSamples + 1.0f);
-        mCurrentPitchWheel += (0.0f - mCurrentPitchWheel) * glideAlpha;
-        updatePitchWheel();
-      } else {
-        mCurrentPitchWheel = 0.0f;
-        updatePitchWheel();
-      }
+    if (!mMutex) {
+      std::fill(left, left + numFrames, 0.0f);
+      std::fill(right, right + numFrames, 0.0f);
+      return;
+    }
+    std::unique_lock<std::mutex> lock(*mMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !mTsf) {
+      std::fill(left, left + numFrames, 0.0f);
+      std::fill(right, right + numFrames, 0.0f);
+      return;
+    }
 
-      for (int i = 0; i < numFrames; ++i) {
-        if (mBufferPos >= mBufferFrames) {
-          // Render next internal block (64 samples interleaved)
-          mBufferFrames = 64;
-          tsf_render_float(mTsf, mInternalBuffer, mBufferFrames, 0);
-          mBufferPos = 0;
-        }
-
-        float env = mEnvelope.nextValue();
-        float sL = mInternalBuffer[mBufferPos * 2];
-        float sR = mInternalBuffer[mBufferPos * 2 + 1];
-
-        // v3.0: Apply preset change fade-in ramp to prevent clicks
-        float presetFade = 1.0f;
-        if (mPresetFadeCounter > 0) {
-          presetFade = 1.0f - ((float)mPresetFadeCounter / (float)mPresetFadeLength);
-          mPresetFadeCounter--;
-        }
-
-        // v3.0: Separate L/R filters to prevent state corruption
-        left[i] = mFilterL.process(sL, (TSvf::Type)mFilterMode) * env * presetFade;
-        right[i] = mFilterR.process(sR, (TSvf::Type)mFilterMode) * env * presetFade;
-
-        mBufferPos++;
-      }
+    if (tsf_active_voice_count(mTsf) == 0 && !mEnvelope.isActive() &&
+        mBufferPos >= mBufferFrames) {
+      std::fill(left, left + numFrames, 0.0f);
+      std::fill(right, right + numFrames, 0.0f);
+      return;
+    }
+    if (mGlide > 0.001f) {
+      float glideTimeSamples = mGlide * mSampleRate * 0.5f;
+      float glideAlpha = 1.0f / (glideTimeSamples + 1.0f);
+      mCurrentPitchWheel += (0.0f - mCurrentPitchWheel) * glideAlpha;
+      updatePitchWheel();
     } else {
-      for (int i = 0; i < numFrames; ++i) {
-        left[i] = right[i] = 0.0f;
+      mCurrentPitchWheel = 0.0f;
+      updatePitchWheel();
+    }
+
+    for (int i = 0; i < numFrames; ++i) {
+      if (mBufferPos >= mBufferFrames) {
+        // Render next internal block (64 samples interleaved)
+        mBufferFrames = 64;
+        tsf_render_float(mTsf, mInternalBuffer, mBufferFrames, 0);
+        mBufferPos = 0;
       }
+
+      float env = mEnvelope.nextValue();
+      float sL = mInternalBuffer[mBufferPos * 2];
+      float sR = mInternalBuffer[mBufferPos * 2 + 1];
+
+      // v3.0: Apply preset change fade-in ramp to prevent clicks
+      float presetFade = 1.0f;
+      if (mPresetFadeCounter > 0) {
+        presetFade = 1.0f - ((float)mPresetFadeCounter / (float)mPresetFadeLength);
+        mPresetFadeCounter--;
+      }
+
+      // v3.0: Separate L/R filters to prevent state corruption
+      left[i] = mFilterL.process(sL, (TSvf::Type)mFilterMode) * env * presetFade;
+      right[i] = mFilterR.process(sR, (TSvf::Type)mFilterMode) * env * presetFade;
+
+      mBufferPos++;
     }
   }
 

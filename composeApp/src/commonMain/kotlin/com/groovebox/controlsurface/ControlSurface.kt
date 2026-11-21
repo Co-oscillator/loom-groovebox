@@ -225,6 +225,17 @@ class ControlSurfaceController {
     }
 
     /**
+     * Fast predicate safe to call on any MIDI thread without reading Compose state.
+     */
+    fun isControlSurfaceMidi(data: ByteArray): Boolean {
+        if (data.size < 3) return false
+        val status = data[0].toInt() and 0xFF
+        if ((status and 0xF0) != 0xB0) return false
+        val cc = data[1].toInt() and 0x7F
+        return cc in 22..30 || cc in 102..112
+    }
+
+    /**
      * Returns true when this message was an FM-1 surface CC and should not go
      * through the normal MIDI learn / CC routing.
      */

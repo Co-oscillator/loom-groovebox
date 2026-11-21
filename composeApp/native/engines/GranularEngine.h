@@ -143,10 +143,13 @@ public:
     float spawnCounter = 0.0f;
   };
 
+  static constexpr size_t MAX_RECORDING_SAMPLES = 48000 * 60;
+
   GranularEngine() {
     mLFOS.resize(3);
     mGrains.resize(100);
     mVoices.resize(16);
+    mRecordingBuffer.reserve(48000 * 10);
     for (auto &g : mGrains)
       g.isActive = false;
     for (auto &v : mVoices)
@@ -264,8 +267,16 @@ public:
   void pushSamples(const float *buffer, int count) {
     if (count <= 0)
       return;
-    std::lock_guard<std::mutex> lock(mRecordingLock);
-    mRecordingBuffer.insert(mRecordingBuffer.end(), buffer, buffer + count);
+    std::unique_lock<std::mutex> lock(mRecordingLock, std::try_to_lock);
+    if (!lock.owns_lock())
+      return;
+    const size_t current = mRecordingBuffer.size();
+    const size_t remaining =
+        (current < MAX_RECORDING_SAMPLES) ? (MAX_RECORDING_SAMPLES - current) : 0;
+    const size_t toCopy = std::min(static_cast<size_t>(count), remaining);
+    if (toCopy > 0) {
+      mRecordingBuffer.insert(mRecordingBuffer.end(), buffer, buffer + toCopy);
+    }
   }
 
   // Deprecated/Removed single sample push to prevent usage
@@ -276,10 +287,12 @@ public:
     int inactive = 1 - mActiveBuffer.load(std::memory_order_acquire);
     mSourceBuffers[inactive] = std::move(mRecordingBuffer);
     mRecordingBuffer.clear();
+    mRecordingBuffer.reserve(48000 * 10);
     mActiveBuffer.store(inactive, std::memory_order_release);
   }
 
   void normalize() {
+    std::lock_guard<std::mutex> lock(mRecordingLock);
     int active = mActiveBuffer.load(std::memory_order_acquire);
     if (mSourceBuffers[active].empty())
       return;

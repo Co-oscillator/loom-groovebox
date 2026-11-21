@@ -169,9 +169,9 @@ actual object PersistenceManager {
             val assets = getContextOrThrow().assets.list(dirName) ?: return
             for (assetName in assets) {
                 val outFile = File(destDir, assetName)
-                if (!outFile.exists() || outFile.length() < 1024) {
+                if (!outFile.exists() || outFile.length() == 0L) {
                     getContextOrThrow().assets.open("$dirName/$assetName").use { input ->
-                        FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                        atomicWrite(outFile) { output -> input.copyTo(output) }
                     }
                 }
             }

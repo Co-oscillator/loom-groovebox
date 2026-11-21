@@ -119,4 +119,30 @@ class ControlSurfaceControllerTest {
 
         assertEquals(listOf(7 to true, 7 to false), events)
     }
+
+    @Test
+    fun removeGroupFreesIdForReuse() {
+        val builder = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
+        val first = builder.newGroup("FILTER")
+        builder.addGroup(first)
+        val duplicate = builder.newGroup("FILTER")
+        builder.addGroup(duplicate)
+        assertEquals("PARAM:SUBTRACTIVE:FILTER", first.id)
+        assertEquals("PARAM:SUBTRACTIVE:FILTER#2", duplicate.id)
+
+        builder.removeGroup(first)
+        val reused = builder.newGroup("FILTER")
+        assertEquals("PARAM:SUBTRACTIVE:FILTER", reused.id)
+    }
+
+    @Test
+    fun isControlSurfaceMidiMatchesSurfaceCcsOnly() {
+        val controller = ControlSurfaceController()
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22, 64)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB3.toByte(), 30, 127)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 109, 127)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 74, 64)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0x90.toByte(), 22, 100)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22)))
+    }
 }

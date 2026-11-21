@@ -240,17 +240,24 @@ actual class NativeLib {
                 val libName = "libloom-native-core.dylib"
                 val tempDir = java.io.File(System.getProperty("java.io.tmpdir"), "loom_native")
                 if (!tempDir.exists()) tempDir.mkdirs()
-                
-                val tempFile = java.io.File(tempDir, libName)
-                
-                // Always extract to ensure we have the latest version in this session
+
+                // Best-effort cleanup of stale extracted libraries from previous runs
+                runCatching {
+                    tempDir.listFiles { _, name ->
+                        name.startsWith("libloom-native-core-") && name.endsWith(".dylib")
+                    }?.forEach { it.delete() }
+                }
+
                 val inputStream = NativeLib::class.java.getResourceAsStream("/$libName")
                 if (inputStream != null) {
-                    val outputStream = java.io.FileOutputStream(tempFile)
-                    inputStream.copyTo(outputStream)
-                    outputStream.close()
-                    inputStream.close()
-                    
+                    val tempFile = java.io.File.createTempFile("libloom-native-core-", ".dylib", tempDir)
+                    tempFile.deleteOnExit()
+                    inputStream.use { input ->
+                        java.io.FileOutputStream(tempFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+
                     if (tempFile.exists()) {
                         System.load(tempFile.absolutePath)
                         println("Successfully loaded native library from JAR extraction: ${tempFile.absolutePath}")

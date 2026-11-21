@@ -20,11 +20,13 @@
 #include "engines/SimpleFilterFx.h"
 #include "engines/SubtractiveEngine.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 static int failures = 0;
@@ -469,6 +471,88 @@ int main() {
       std::snprintf(msg, sizeof(msg), "FmEngine alg=%d produces finite audible output", alg);
       check(allFinite(l) && rmsRange(l) > 0.01f, msg);
     }
+  }
+
+  // 15. Multi-threaded UI + RT stress test
+  {
+    std::printf("\n== 15. Multi-threaded UI + RT stress ==\n");
+    AudioEngineCore core;
+    core.updateSampleRate(SR);
+    warmStartup(core);
+    core.setPlaying(true);
+    core.setTrackVolume(0, 0.7f);
+
+    std::atomic<bool> rtDone{false};
+    std::atomic<bool> rtFinite{true};
+    std::thread uiThread([&]() {
+      int iter = 0;
+      float levels[8] = {};
+      bool stepStates[64] = {};
+      while (!rtDone.load(std::memory_order_acquire)) {
+        const int note = 48 + (iter % 24);
+        core.setParameter(0, 1, 0.2f + 0.6f * ((iter % 10) / 10.0f));
+        core.triggerNote(0, note, 100);
+        core.setStep(0, iter % 16, (iter % 2) == 0, {note}, 0.8f, 1, false,
+                     1.0f, 0.9f, false, 0.0f, {}, {});
+        if ((iter % 17) == 0) {
+          core.setTrackDisabled(1, (iter % 34) == 0);
+        }
+        if ((iter % 31) == 0) {
+          core.setEngineType(2, iter % 4);
+        }
+        core.releaseNote(0, note);
+        (void)core.getCpuLoad();
+        core.getTrackLevels(levels);
+        core.getStepActiveStates(0, stepStates, 64);
+        iter++;
+      }
+    });
+
+    std::vector<float> buf(256 * 2, 0.0f);
+    for (int block = 0; block < 1000; ++block) {
+      core.render(buf.data(), 256);
+      if (!allFinite(buf)) {
+        rtFinite.store(false, std::memory_order_relaxed);
+      }
+    }
+    rtDone.store(true, std::memory_order_release);
+    uiThread.join();
+    check(rtFinite.load(), "1000 RT blocks + concurrent UI mutations stay finite");
+  }
+
+  // 16. Offline renderToWav sample rate & sequencer export
+  {
+    std::printf("\n== 16. Offline renderToWav (44100 Hz) ==\n");
+    const std::string wavPath = "/tmp/loom_audit_export_44k.wav";
+    std::remove(wavPath.c_str());
+
+    AudioEngineCore core;
+    core.updateSampleRate(44100.0f);
+    core.setTempo(120.0f);
+    core.setMasterVolume(1.0f / 1.5f);
+    core.setEngineType(0, 0);
+    core.setTrackDisabled(0, false);
+    core.setTrackVolume(0, 0.8f);
+    core.setTrackPan(0, 0.5f);
+    core.setPatternLength(0, 16);
+    core.setSequencerConfig(0, 1, 16);
+    core.setStep(0, 0, true, {60}, 0.9f, 1, false, 1.0f, 0.9f, false, 0.0f, {}, {});
+    core.setStep(0, 4, true, {64}, 0.9f, 1, false, 1.0f, 0.9f, false, 0.0f, {}, {});
+    core.setStep(0, 8, true, {67}, 0.9f, 1, false, 1.0f, 0.9f, false, 0.0f, {}, {});
+    core.setStep(0, 12, true, {72}, 0.9f, 1, false, 1.0f, 0.9f, false, 0.0f, {}, {});
+
+    core.renderToWav(1, wavPath);
+
+    std::vector<float> loaded;
+    int sr = 0, ch = 0;
+    std::vector<float> slices;
+    bool ok = WavFileUtils::loadWav(wavPath, loaded, sr, ch, slices);
+    const float rms = rmsRange(loaded);
+    std::printf("     loaded=%zu sr=%d ch=%d rms=%.5f\n", loaded.size(), sr, ch, rms);
+    check(ok && sr == 44100 && ch == 2 && !loaded.empty() &&
+              allFinite(loaded) && rms > 0.01f,
+          "renderToWav exports finite stereo audio at 44100 Hz");
+    std::remove(wavPath.c_str());
   }
 
   std::printf("\n%s (%d failures)\n", failures == 0 ? "OK" : "FAILED", failures);

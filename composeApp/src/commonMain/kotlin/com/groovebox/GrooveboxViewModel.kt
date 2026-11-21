@@ -14,8 +14,10 @@ import kotlin.time.Duration.Companion.seconds
 
 class GrooveboxViewModel(
     private val nativeLib: NativeLib,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
+    externalScope: CoroutineScope? = null
 ) {
+    private val ownJob: Job? = if (externalScope == null) SupervisorJob() else null
+    private val scope: CoroutineScope = externalScope ?: CoroutineScope(Dispatchers.Main.immediate + ownJob!!)
     val telemetry = LiveTelemetry()
     private var focusedValueJob: Job? = null
 
@@ -32,7 +34,9 @@ class GrooveboxViewModel(
         }
     }
     val midiRouter = MidiRouter(nativeLib) { command ->
-        handleMidiCommand(command)
+        scope.launch(Dispatchers.Main.immediate) {
+            handleMidiCommand(command)
+        }
     }
 
     val controlSurface = ControlSurfaceController()
@@ -100,8 +104,16 @@ class GrooveboxViewModel(
         }
     }
 
-    var state by mutableStateOf(createInitialState())
-        private set
+    private val _state = mutableStateOf(createInitialState())
+    @Volatile
+    private var stateSnapshot: GrooveboxState = _state.value
+
+    var state: GrooveboxState
+        get() = _state.value
+        private set(value) {
+            stateSnapshot = value
+            _state.value = value
+        }
 
     var saveDialogRequest by mutableStateOf(0)
         private set
@@ -520,8 +532,14 @@ class GrooveboxViewModel(
         // than the normal per-track CC/MIDI-learn routing. When the surface UI
         // is hidden the range is released for other controllers.
         if (!MidiConfigStore.current().hideFm1ControlSurfaceUi &&
-            controlSurface.handleMidi(data, state.selectedTab)) return
-        midiRouter.processMidiMessage(data, state, sourceDeviceId)
+            controlSurface.isControlSurfaceMidi(data)) {
+            val payload = data.copyOf()
+            scope.launch(Dispatchers.Main.immediate) {
+                controlSurface.handleMidi(payload, state.selectedTab)
+            }
+            return
+        }
+        midiRouter.processMidiMessage(data, stateSnapshot, sourceDeviceId)
     }
 
     private fun toggleTransportFromSurface() {
@@ -574,6 +592,11 @@ class GrooveboxViewModel(
     @Volatile
     private var midiPumpStarted = false
 
+    @Volatile
+    private var midiPumpRunning = false
+
+    private var midiPumpThread: Thread? = null
+
     /** 24 PPQN generator + transport messages (Phase 5). */
     private val midiClockOut = MidiClockOut()
 
@@ -599,8 +622,9 @@ class GrooveboxViewModel(
         syncMidiClock()
         if (midiPumpStarted) return
         midiPumpStarted = true
-        Thread({
-            while (true) {
+        midiPumpRunning = true
+        midiPumpThread = Thread({
+            while (midiPumpRunning && !Thread.currentThread().isInterrupted) {
                 // With no MIDI output device attached there is nothing to send,
                 // so don't burn a JNI call 200 times a second on it.
                 val hasOutput = midiManagerRef?.hasOutputDevices() == true
@@ -623,12 +647,23 @@ class GrooveboxViewModel(
         }
     }
 
+    fun close() {
+        midiPumpRunning = false
+        midiPumpThread?.interrupt()
+        midiPumpThread = null
+        midiPumpStarted = false
+        midiManagerRef = null
+        midiClockOut.close()
+        focusedValueJob?.cancel()
+        ownJob?.cancel()
+    }
+
     private fun pumpMidiOut() {
         val manager = midiManagerRef ?: return
         val events = nativeLib.fetchMidiEvents()
         if (events.isEmpty()) return
 
-        val tracks = state.tracks
+        val tracks = stateSnapshot.tracks
         var i = 0
         while (i + 4 < events.size) {
             val type = events[i]

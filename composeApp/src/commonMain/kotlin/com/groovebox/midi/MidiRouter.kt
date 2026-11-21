@@ -42,6 +42,8 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
     /** External tempo/SPP estimator (Phase 5). */
     private val clockIn = MidiClockIn()
 
+    private val noteLock = Any()
+
     // Track active notes per track: InputNote -> TriggeredNote (remapped)
     // This ensures that when a Note Off comes, we release the SAME note we triggered,
     // even if the Root/Scale/Bank has changed in the meantime.
@@ -49,6 +51,9 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
 
     // Notes currently driven by polyphonic aftertouch per voice (track to note).
     private val polyPressureNotes = mutableSetOf<Pair<Int, Int>>()
+
+    internal fun activeNoteCount(trackIdx: Int): Int =
+        synchronized(noteLock) { trackActiveNotes.getOrNull(trackIdx)?.size ?: 0 }
 
     fun setMidiSender(sender: (ByteArray) -> Unit) {
         midiSender = sender
@@ -136,6 +141,8 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
 
         // Note On/Off: Check all tracks for channel matches
         if (msgType == 0x90 || msgType == 0x80) {
+            val isNoteOn = msgType == 0x90 && data2 > 0
+            val isNoteOff = msgType == 0x80 || (msgType == 0x90 && data2 == 0)
             state.tracks.forEachIndexed { trackIdx, track ->
                 // --- MIDI TRIGGER LOGIC ---
                 val channelMatch = (track.midiInChannel == 17 && trackIdx == state.selectedTrackIndex) ||
@@ -147,7 +154,7 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
 
                 // Drum-row wizard: consume the next pad/key on the armed track,
                 // before the velocity/pad-range heuristics can reject it.
-                if (channelMatch && deviceMatch && msgType == 0x90 && data2 > 0 &&
+                if (!track.isDisabled && channelMatch && deviceMatch && isNoteOn &&
                     state.drumMapLearnRow in 0..15 &&
                     trackIdx == state.drumMapLearnTrack) {
                     onCommand(MidiCommand.DrumMapLearn(trackIdx, state.drumMapLearnRow, data1))
@@ -155,23 +162,29 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                 }
 
                 var shouldTrigger = channelMatch && deviceMatch
+                val hasTrackedNote = synchronized(noteLock) {
+                    trackIdx in trackActiveNotes.indices && trackActiveNotes[trackIdx].containsKey(data1)
+                }
 
-                // STUCK NOTE SAFETY
-                if (!shouldTrigger && (msgType == 0x80 || (msgType == 0x90 && data2 == 0))) {
-                    if (trackActiveNotes[trackIdx].containsKey(data1)) {
+                if (track.isDisabled) {
+                    // Disabled tracks reject Note On and MIDI triggers, but still release active held notes.
+                    shouldTrigger = isNoteOff && hasTrackedNote
+                } else {
+                    // STUCK NOTE SAFETY
+                    if (!shouldTrigger && isNoteOff && hasTrackedNote) {
                         shouldTrigger = true
                     }
-                }
 
-                if (shouldTrigger && track.midiInChannel == 17 && trackIdx != state.selectedTrackIndex && data1 in 24..83) {
-                    shouldTrigger = false
-                }
+                    if (shouldTrigger && track.midiInChannel == 17 && trackIdx != state.selectedTrackIndex && data1 in 24..83) {
+                        shouldTrigger = false
+                    }
 
-                if (shouldTrigger && (msgType == 0x90 || (msgType == 0x99))) {
-                    // Never reject a note by channel: pad controllers commonly
-                    // default to channel 10. Only low-velocity ghost notes in
-                    // the on-screen pad range are ignored.
-                    if (isLowVelocityUiGhostNote(data1, data2)) shouldTrigger = false
+                    if (shouldTrigger && isNoteOn) {
+                        // Never reject a note by channel: pad controllers commonly
+                        // default to channel 10. Only low-velocity ghost notes in
+                        // the on-screen pad range are ignored.
+                        if (isLowVelocityUiGhostNote(data1, data2)) shouldTrigger = false
+                    }
                 }
 
                 if (shouldTrigger) {
@@ -222,14 +235,25 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                         }
                     }
 
-                    if (msgType == 0x90 && data2 > 0) {
+                    if (isNoteOn) {
                         nativeLib.triggerNote(trackIdx, triggeredNote, data2)
-                        trackActiveNotes[trackIdx][data1] = triggeredNote
+                        synchronized(noteLock) {
+                            if (trackIdx in trackActiveNotes.indices) {
+                                trackActiveNotes[trackIdx][data1] = triggeredNote
+                            }
+                        }
                         if (trackIdx == state.selectedTrackIndex) onCommand(MidiCommand.NoteTriggered(triggeredNote, data2))
-                    } else if (msgType == 0x80 || (msgType == 0x90 && data2 == 0)) {
-                        val activeNote = trackActiveNotes[trackIdx].remove(data1) ?: triggeredNote
+                    } else if (isNoteOff) {
+                        var activeNote = triggeredNote
+                        var hadPolyPressure = false
+                        synchronized(noteLock) {
+                            if (trackIdx in trackActiveNotes.indices) {
+                                activeNote = trackActiveNotes[trackIdx].remove(data1) ?: triggeredNote
+                            }
+                            hadPolyPressure = polyPressureNotes.remove(trackIdx to activeNote)
+                        }
                         nativeLib.releaseNote(trackIdx, activeNote)
-                        if (polyPressureNotes.remove(trackIdx to activeNote)) {
+                        if (hadPolyPressure) {
                             nativeLib.endVoicePadMod(trackIdx, activeNote)
                         }
                         if (trackIdx == state.selectedTrackIndex) onCommand(MidiCommand.NoteTriggered(activeNote, 0))
@@ -288,14 +312,17 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
             matchingTracks(state, midiChan, sourceDeviceId).forEach { trackIdx ->
                 val track = state.tracks.getOrNull(trackIdx) ?: return@forEach
                 if (track.isDisabled) return@forEach
-                val note = trackActiveNotes[trackIdx][data1] ?: return@forEach
+                val note = synchronized(noteLock) {
+                    if (trackIdx in trackActiveNotes.indices) trackActiveNotes[trackIdx][data1] else null
+                } ?: return@forEach
                 val dest = track.padModTargetId
                 val arpOn = track.arpConfig.mode != com.groovebox.ArpMode.OFF
                 val polyOk = state.polyPadMod && !arpOn && dest >= 0 &&
                     isPerVoiceModDest(track.engineType, dest)
 
                 if (polyOk) {
-                    if (polyPressureNotes.add(trackIdx to note)) {
+                    val newlyAdded = synchronized(noteLock) { polyPressureNotes.add(trackIdx to note) }
+                    if (newlyAdded) {
                         // X range 0: pitch bend from the wheel stays global.
                         nativeLib.setPadModRouting(trackIdx, 0, 0f, dest, 1f, true)
                         nativeLib.beginVoicePadMod(trackIdx, note)
@@ -420,7 +447,10 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
             // All Sound Off (Donner N25 panic)
             120 -> {
                 nativeLib.panic()
-                polyPressureNotes.clear()
+                synchronized(noteLock) {
+                    polyPressureNotes.clear()
+                    trackActiveNotes.forEach { it.clear() }
+                }
             }
 
             in 10..11 -> {

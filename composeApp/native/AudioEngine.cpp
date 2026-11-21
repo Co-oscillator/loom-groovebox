@@ -14,16 +14,22 @@ AudioEngine::AudioEngine() {
 
 AudioEngine::~AudioEngine() {
     stop();
+    if (mLibAndroid) {
+        dlclose(mLibAndroid);
+        mLibAndroid = nullptr;
+    }
 }
 
 bool AudioEngine::start() {
+    std::lock_guard<std::mutex> lock(mStreamMutex);
+
     // Idempotent: if output stream is already running, do nothing
     if (mOutputStream && mOutputStream->getState() == oboe::StreamState::Started) {
         return true;
     }
 
     // Close any stale streams
-    stop();
+    stopLocked();
 
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output);
@@ -64,15 +70,18 @@ bool AudioEngine::start() {
     // Update Core with actual sample rate
     mCore->updateSampleRate((float)mOutputStream->getSampleRate());
 
-    // --- ADPF Symbol Resolution (v3.1.25: Jitter Fix) ---
-    void* libandroid = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-    if (libandroid) {
-        mGetManagerFn = (APHint_getManagerFn)dlsym(libandroid, "APerformanceHintManager_getManager");
-        mCreateSessionFn = (APHint_createSessionFn)dlsym(libandroid, "APerformanceHintManager_createSession");
-        mReportDurationFn = (APHint_reportActualWorkDurationFn)dlsym(libandroid, "APerformanceHintSession_reportActualWorkDuration");
-        
-        if (mGetManagerFn && mCreateSessionFn && mReportDurationFn) {
-            mAdpfManager = mGetManagerFn();
+    // --- ADPF Symbol Resolution (resolve once) ---
+    if (!mLibAndroid) {
+        mLibAndroid = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        if (mLibAndroid) {
+            mGetManagerFn = (APHint_getManagerFn)dlsym(mLibAndroid, "APerformanceHintManager_getManager");
+            mCreateSessionFn = (APHint_createSessionFn)dlsym(mLibAndroid, "APerformanceHintManager_createSession");
+            mReportDurationFn = (APHint_reportActualWorkDurationFn)dlsym(mLibAndroid, "APerformanceHintSession_reportActualWorkDuration");
+            mCloseSessionFn = (APHint_closeSessionFn)dlsym(mLibAndroid, "APerformanceHintSession_close");
+
+            if (mGetManagerFn && mCreateSessionFn && mReportDurationFn) {
+                mAdpfManager = mGetManagerFn();
+            }
         }
     }
 
@@ -88,16 +97,21 @@ bool AudioEngine::start() {
     result = mOutputStream->requestStart();
     if (result != oboe::Result::OK) {
         LOGE("Failed to start output stream: %s", oboe::convertToText(result));
-        stop();
+        stopLocked();
         return false;
     }
 
-    LOGD("Audio engine started: Out=%d Hz, In=%s", 
+    LOGD("Audio engine started: Out=%d Hz, In=%s",
          mOutputStream->getSampleRate(), mInputStream ? "Active" : "Failed");
     return true;
 }
 
 void AudioEngine::stop() {
+    std::lock_guard<std::mutex> lock(mStreamMutex);
+    stopLocked();
+}
+
+void AudioEngine::stopLocked() {
     if (mOutputStream) {
         mOutputStream->stop();
         mOutputStream->close();
@@ -108,9 +122,16 @@ void AudioEngine::stop() {
         mInputStream->close();
         mInputStream.reset();
     }
+    if (mAdpfSession && mCloseSessionFn) {
+        mCloseSessionFn(mAdpfSession);
+    }
+    mAdpfSession = nullptr;
+    mAdpfInitialized.store(false, std::memory_order_release);
+    mAudioThreadTid.store(-1, std::memory_order_relaxed);
 }
 
 void AudioEngine::refreshInputStreamState() {
+    std::lock_guard<std::mutex> lock(mStreamMutex);
     if (!mInputStream) return;
 
     bool needed = mCore->isInputNeeded();
@@ -119,66 +140,51 @@ void AudioEngine::refreshInputStreamState() {
     if (needed && state == oboe::StreamState::Open) {
         LOGD("Starting input stream (dynamic)");
         mInputStream->requestStart();
-    } else if (!needed && state == oboe::StreamState::Started) {
-        // We could stop it, but often it's better to just leave it running 
-        // to avoid glitching when starting again.
-        // For now, let's just leave it running once started, 
-        // or stop it if we want to save power.
-        // LOGD("Stopping input stream (dynamic)");
-        // mInputStream->requestStop();
     }
 }
-
-#include <unistd.h>
-#include <dlfcn.h>
-
-// NDK ADPF Function Pointers
-typedef APerformanceHintManager* (*APHint_getManagerFn)();
-typedef APerformanceHintSession* (*APHint_createSessionFn)(APerformanceHintManager*, const int32_t*, size_t, int64_t);
-typedef int (*APHint_reportActualWorkDurationFn)(APerformanceHintSession*, int64_t);
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream *audioStream,
                                                    void *audioData,
                                                    int32_t numFrames) {
-    // 1. Start Timing for ADPF (v3.1.25: Real-time safe loop)
-    struct timespec startTime, endTime;
-    if (mAdpfInitialized && mReportDurationFn) {
-        clock_gettime(CLOCK_MONOTONIC, &startTime);
+    DenormalDisabler disabler;
+    if (audioStream->getDirection() != oboe::Direction::Output) {
+        if (!mCore->isInputNeeded()) {
+            return oboe::DataCallbackResult::Continue;
+        }
+        mCore->pushInputSamples(static_cast<const float *>(audioData), numFrames, 1);
+        return oboe::DataCallbackResult::Continue;
     }
 
-    // 2. Initialize ADPF session on first callback once TID is known
-    // (Actual functions already resolved in start())
-    if (!mAdpfInitialized && mAdpfManager && mCreateSessionFn) {
-        mAudioThreadTid = gettid();
-        int32_t tids[1] = { mAudioThreadTid };
-        // v3.2.5: Dynamic target duration based on actual numFrames
-        mTargetDurationNs = static_cast<int64_t>(numFrames * 1000000000LL / audioStream->getSampleRate());
-        mAdpfSession = mCreateSessionFn(mAdpfManager, tids, 1, mTargetDurationNs);
-        mAdpfInitialized = (mAdpfSession != nullptr);
-        
-        // v3.1.38: Thread Priority Boost
-        // Signal to the Android scheduler that this thread is critical.
+    // Initialize ADPF session on first Output callback once TID is known
+    if (!mAdpfInitialized.load(std::memory_order_acquire)) {
+        const int tid = gettid();
+        mAudioThreadTid.store(tid, std::memory_order_relaxed);
 #ifdef __ANDROID__
         setpriority(PRIO_PROCESS, 0, -19);
 #endif
+        if (mAdpfManager && mCreateSessionFn) {
+            int32_t tids[1] = { tid };
+            mTargetDurationNs = static_cast<int64_t>(numFrames * 1000000000LL / std::max(1, audioStream->getSampleRate()));
+            mAdpfSession = mCreateSessionFn(mAdpfManager, tids, 1, mTargetDurationNs);
+        }
+        mAdpfInitialized.store(true, std::memory_order_release);
     }
 
-    DenormalDisabler disabler;
-    if (audioStream->getDirection() == oboe::Direction::Output) {
-        mCore->render(static_cast<float *>(audioData), numFrames);
+    struct timespec startTime{}, endTime{};
+    const bool trackAdpf = (mAdpfSession != nullptr && mReportDurationFn != nullptr);
+    if (trackAdpf) {
+        clock_gettime(CLOCK_MONOTONIC, &startTime);
+    }
 
-        // 3. Report Performance to OS (Wait-free pointer call)
-        if (mAdpfInitialized && mAdpfSession && mReportDurationFn) {
-            clock_gettime(CLOCK_MONOTONIC, &endTime);
-            int64_t actualDurationNs = (endTime.tv_sec - startTime.tv_sec) * 1000000000LL + (endTime.tv_nsec - startTime.tv_nsec);
+    mCore->render(static_cast<float *>(audioData), numFrames);
+
+    if (trackAdpf) {
+        clock_gettime(CLOCK_MONOTONIC, &endTime);
+        int64_t actualDurationNs = (endTime.tv_sec - startTime.tv_sec) * 1000000000LL +
+                                   (endTime.tv_nsec - startTime.tv_nsec);
+        if (actualDurationNs >= 0) {
             mReportDurationFn(mAdpfSession, actualDurationNs);
         }
-    } else {
-        // Asynchronous Input Callback
-        if (!mCore->isInputNeeded()) {
-            return oboe::DataCallbackResult::Continue; 
-        }
-        mCore->pushInputSamples(static_cast<const float *>(audioData), numFrames, 1);
     }
     return oboe::DataCallbackResult::Continue;
 }

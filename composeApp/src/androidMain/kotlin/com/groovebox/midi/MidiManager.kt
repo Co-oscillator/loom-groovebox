@@ -71,9 +71,19 @@ actual class MidiManager(
     private val bleScanResultsByAddress = linkedMapOf<String, BleMidiDevice>()
     private val bleOpenDevices = mutableMapOf<String, MidiDevice>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lastActivityByDevice = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var deviceCallback: android.media.midi.MidiManager.DeviceCallback? = null
     private val bleScanTimeout = Runnable { stopBleScan() }
     private val bleConnectTimeout = Runnable { _bleConnecting.value = null }
     private var autoConnectAttempted = false
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
 
     private val bleScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -116,15 +126,17 @@ actual class MidiManager(
     actual val bleError: State<String?> = _bleError
 
     private fun logToUi(msg: String) {
-        val current = _midiLog.value.split("\n").takeLast(14).toMutableList()
-        current.add(msg)
-        _midiLog.value = current.joinToString("\n")
+        runOnMain {
+            val current = _midiLog.value.split("\n").takeLast(14).toMutableList()
+            current.add(msg)
+            _midiLog.value = current.joinToString("\n")
+        }
     }
 
     init {
         MidiConfigStore.load()
         connectExistingDevices()
-        midiManager?.registerDeviceCallback(object : android.media.midi.MidiManager.DeviceCallback() {
+        val cb = object : android.media.midi.MidiManager.DeviceCallback() {
             override fun onDeviceAdded(device: android.media.midi.MidiDeviceInfo) {
                 connectToDevice(device)
             }
@@ -132,7 +144,9 @@ actual class MidiManager(
             override fun onDeviceRemoved(device: android.media.midi.MidiDeviceInfo) {
                 removeDevice(device)
             }
-        }, Handler(Looper.getMainLooper()))
+        }
+        deviceCallback = cb
+        midiManager?.registerDeviceCallback(cb, mainHandler)
         refreshBlePermissionState()
     }
 
@@ -275,7 +289,7 @@ actual class MidiManager(
         }
 
         val name = deviceDisplayName(info)
-        _deviceName.value = name
+        runOnMain { _deviceName.value = name }
         logToUi("Connected: $name")
         Log.i("MidiManager", "Connected $name ($id) in=${incoming.size} out=${outgoing.size}")
 
@@ -295,14 +309,15 @@ actual class MidiManager(
             runCatching { entry.incoming.forEach { it.close() } }
             runCatching { entry.outgoing.forEach { it.close() } }
             runCatching { entry.device.close() }
-            _deviceActivity.value = _deviceActivity.value - id
+            lastActivityByDevice.remove(id)
+            runOnMain { _deviceActivity.value = _deviceActivity.value - id }
             logToUi("Disconnected: ${deviceDisplayName(info)}")
         }
         publishDevices()
     }
 
     private fun publishDevices() {
-        _devices.value = registry.values.map { entry ->
+        val list = registry.values.map { entry ->
             MidiDeviceInfo(
                 id = entry.id,
                 name = deviceDisplayName(entry.info),
@@ -312,13 +327,17 @@ actual class MidiManager(
                 isOutput = entry.outgoing.isNotEmpty()
             )
         }.sortedBy { it.name.lowercase() }
+        runOnMain { _devices.value = list }
     }
 
     private fun markActivity(deviceId: String) {
         val now = System.currentTimeMillis()
-        val previous = _deviceActivity.value[deviceId] ?: 0L
+        val previous = lastActivityByDevice[deviceId] ?: 0L
         if (now - previous > 400) {
-            _deviceActivity.value = _deviceActivity.value + (deviceId to now)
+            lastActivityByDevice[deviceId] = now
+            runOnMain {
+                _deviceActivity.value = _deviceActivity.value + (deviceId to now)
+            }
         }
     }
 
@@ -346,8 +365,11 @@ actual class MidiManager(
         }
 
         markActivity(deviceId)
-        val hex = message.joinToString(" ") { String.format("%02X", it) }
-        logToUi("IN: $hex")
+        val status = message[0].toInt() and 0xFF
+        if (status != 0xF8 && status != 0xFE) {
+            val hex = message.joinToString(" ") { String.format("%02X", it) }
+            logToUi("IN: $hex")
+        }
         onMessageReceived(message, deviceId)
     }
 
@@ -671,7 +693,8 @@ actual class MidiManager(
                 runCatching { entry.incoming.forEach { it.close() } }
                 runCatching { entry.outgoing.forEach { it.close() } }
                 runCatching { entry.device.close() }
-                _deviceActivity.value = _deviceActivity.value - id
+                lastActivityByDevice.remove(id)
+                runOnMain { _deviceActivity.value = _deviceActivity.value - id }
             }
             publishDevices()
         }
@@ -680,6 +703,8 @@ actual class MidiManager(
 
     @Synchronized
     actual fun close() {
+        deviceCallback?.let { runCatching { midiManager?.unregisterDeviceCallback(it) } }
+        deviceCallback = null
         stopBleScan()
         mainHandler.removeCallbacks(bleConnectTimeout)
         _bleConnecting.value = null
@@ -691,7 +716,10 @@ actual class MidiManager(
             runCatching { entry.device.close() }
         }
         registry.clear()
-        _devices.value = emptyList()
-        _deviceActivity.value = emptyMap()
+        lastActivityByDevice.clear()
+        runOnMain {
+            _devices.value = emptyList()
+            _deviceActivity.value = emptyMap()
+        }
     }
 }

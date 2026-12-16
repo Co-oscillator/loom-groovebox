@@ -40,6 +40,8 @@ import com.groovebox.MacroState
 import com.groovebox.NativeLib
 import com.groovebox.ui.views.SoundFontCreditsDialog
 import com.groovebox.StripRouting
+import com.groovebox.audio.AudioOutputDevice
+import com.groovebox.audio.AudioOutputManager
 import com.groovebox.midi.MidiManager
 import com.groovebox.persistence.PersistenceManager
 import com.groovebox.utils.sanitizeGrooveboxState
@@ -466,6 +468,11 @@ fun SettingsScreen(
                             }
                         }
                     )
+                }
+
+                if (LocalPlatformInfo.current.platform == "android") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    AndroidAudioOutputPicker(nativeLib)
                 }
 
                 if (LocalPlatformInfo.current.platform == "macos") {
@@ -1390,6 +1397,94 @@ private fun MidiOptionSwitch(
         }
         Spacer(modifier = Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun AndroidAudioOutputPicker(nativeLib: NativeLib) {
+    var devices by remember { mutableStateOf(AudioOutputManager.listOutputDevices()) }
+    var selectedId by remember { mutableStateOf(AudioOutputManager.selectedDeviceId()) }
+
+    fun refresh() {
+        devices = AudioOutputManager.listOutputDevices()
+        val resolved = AudioOutputManager.selectedDeviceId()
+        if (resolved != selectedId) {
+            selectedId = resolved
+            nativeLib.setAudioOutputDevice(resolved)
+        }
+    }
+
+    fun select(device: AudioOutputDevice) {
+        if (!AudioOutputManager.selectDevice(device.id)) {
+            platformShowMessage("Audio output unavailable")
+            refresh()
+            return
+        }
+        val resolved = AudioOutputManager.selectedDeviceId()
+        selectedId = resolved
+        nativeLib.setAudioOutputDevice(resolved)
+        platformShowMessage("Audio output: ${device.name}")
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Audio Output", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                Text(
+                    "Route Loom audio to Felucca (USB) for FM-1 pass-through, or to another Android output while the FM-1 stays the control surface.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.Gray
+                )
+            }
+            TextButton(onClick = { refresh() }) {
+                Text("REFRESH", fontSize = 11.sp)
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        devices.forEach { device ->
+            val selected = device.id == selectedId
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { select(device) }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = selected, onClick = { select(device) })
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            device.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) Color.Cyan else Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (device.isUsb) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (device.name.contains("Felucca", ignoreCase = true)) "FM-1" else "USB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF00BCD4)
+                            )
+                        }
+                    }
+                    if (device.typeLabel.isNotBlank()) {
+                        Text(device.typeLabel, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    }
+                }
+            }
+        }
+        Text(
+            "Felucca is the FM-1 USB audio output. Select it here to play Loom audio through the FM-1; select System default or another output to keep FM-1 controls with local audio.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.Gray
+        )
     }
 }
 

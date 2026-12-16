@@ -17,6 +17,7 @@ public:
     bool start();
     void stop();
     void refreshInputStreamState();
+    void setOutputDevice(int32_t deviceId);
 
     AudioEngineCore& getCore() { return *mCore; }
 
@@ -29,9 +30,12 @@ public:
     int getAudioThreadTid() const { return mAudioThreadTid.load(std::memory_order_relaxed); }
 
 private:
+    bool startLocked();
     void stopLocked();
 
     std::atomic<int> mAudioThreadTid{-1};
+    std::atomic<int32_t> mOutputDeviceId{0};            /* requested device; 0 = system default */
+    std::atomic<int32_t> mActiveOutputDeviceId{0};      /* device the current stream actually opened on */
     std::mutex mStreamMutex;
     std::unique_ptr<AudioEngineCore> mCore;
     std::shared_ptr<oboe::AudioStream> mOutputStream;

@@ -98,6 +98,7 @@ actual class NativeLib {
     actual fun getAllStepActiveStates(trackIndex: Int): BooleanArray = nGetAllStepActiveStates(trackIndex)
     actual fun getRecordedSampleData(trackIndex: Int, targetSampleRate: Float): FloatArray? = nGetRecordedSampleData(trackIndex, targetSampleRate)
     actual fun setInputDevice(deviceId: Int) = nSetInputDevice(deviceId)
+    actual fun setAudioOutputDevice(deviceId: Int) { /* desktop routing is system-selected */ }
     actual fun setRecordingLocked(locked: Boolean) = nSetRecordingLocked(locked)
     actual fun setTrackActive(trackIndex: Int, active: Boolean) = nSetTrackActive(trackIndex, active)
     actual fun setTrackPan(trackIndex: Int, pan: Float) = nSetTrackPan(trackIndex, pan)

@@ -22,29 +22,49 @@ AudioEngine::~AudioEngine() {
 
 bool AudioEngine::start() {
     std::lock_guard<std::mutex> lock(mStreamMutex);
+    return startLocked();
+}
 
-    // Idempotent: if output stream is already running, do nothing
-    if (mOutputStream && mOutputStream->getState() == oboe::StreamState::Started) {
+bool AudioEngine::startLocked() {
+    const int32_t requested = mOutputDeviceId.load();
+
+    // Idempotent: if output stream is already running on the requested device, do nothing.
+    if (mOutputStream && mOutputStream->getState() == oboe::StreamState::Started &&
+        (requested == 0 || mActiveOutputDeviceId.load() == requested)) {
         return true;
     }
 
     // Close any stale streams
     stopLocked();
 
-    oboe::AudioStreamBuilder outBuilder;
-    outBuilder.setDirection(oboe::Direction::Output);
-    outBuilder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
-    outBuilder.setSharingMode(oboe::SharingMode::Exclusive);
-    outBuilder.setFormat(oboe::AudioFormat::Float);
-    outBuilder.setChannelCount(2);
-    outBuilder.setSampleRate(48000);
-    outBuilder.setCallback(this);
+    auto openOutput = [&](int32_t deviceId) -> oboe::Result {
+        oboe::AudioStreamBuilder outBuilder;
+        outBuilder.setDirection(oboe::Direction::Output);
+        outBuilder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
+        outBuilder.setSharingMode(oboe::SharingMode::Exclusive);
+        outBuilder.setFormat(oboe::AudioFormat::Float);
+        outBuilder.setChannelCount(2);
+        outBuilder.setSampleRate(48000);
+        outBuilder.setCallback(this);
+        if (deviceId > 0) outBuilder.setDeviceId(deviceId);
+        return outBuilder.openStream(mOutputStream);
+    };
 
-    oboe::Result result = outBuilder.openStream(mOutputStream);
+    int32_t openedDevice = requested;
+    oboe::Result result = openOutput(requested);
+    if (result != oboe::Result::OK && requested != 0) {
+        LOGE("Failed to open output device %d (%s); falling back to system default",
+             requested, oboe::convertToText(result));
+        mOutputStream.reset();
+        openedDevice = 0;
+        result = openOutput(0);
+    }
     if (result != oboe::Result::OK) {
         LOGE("Failed to open output stream. Error: %s", oboe::convertToText(result));
+        mActiveOutputDeviceId.store(0);
         return false;
     }
+    mActiveOutputDeviceId.store(openedDevice);
 
     // Request 4x burst size to provide a massive safety margin for the OS scheduler
     // when the CPU is throttled or under high load (60%+).
@@ -111,7 +131,26 @@ void AudioEngine::stop() {
     stopLocked();
 }
 
+void AudioEngine::setOutputDevice(int32_t deviceId) {
+    if (deviceId < 0) deviceId = 0;
+    std::lock_guard<std::mutex> lock(mStreamMutex);
+    const int32_t target = mOutputDeviceId.load();
+    if (deviceId == target && (deviceId == 0 || mActiveOutputDeviceId.load() == deviceId))
+        return;
+    mOutputDeviceId.store(deviceId);
+    const bool running = mOutputStream && mOutputStream->getState() == oboe::StreamState::Started;
+    if (!running)
+        return;
+    if (mActiveOutputDeviceId.load() == deviceId)
+        return;
+    LOGD("Switching audio output device to %d", deviceId);
+    stopLocked();
+    if (!startLocked())
+        LOGE("Failed to start audio on output device %d", deviceId);
+}
+
 void AudioEngine::stopLocked() {
+    mActiveOutputDeviceId.store(0);
     if (mOutputStream) {
         mOutputStream->stop();
         mOutputStream->close();
@@ -192,6 +231,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream *audioStrea
 void AudioEngine::onErrorAfterClose(oboe::AudioStream *audioStream, oboe::Result result) {
     if (result == oboe::Result::ErrorDisconnected) {
         LOGE("Audio stream disconnected, restarting...");
+        mActiveOutputDeviceId.store(0);
         start();
     }
 }

@@ -79,6 +79,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.groovebox.midi.EmpledManager
 import com.groovebox.midi.MidiManager
 import com.groovebox.midi.MidiRouter
+import com.groovebox.audio.AudioOutputManager
+import com.groovebox.audio.initAndroidAudioOutput
 import com.groovebox.controlsurface.LocalControlSurfaceController
 import com.groovebox.midi.MidiCommand
 import androidx.compose.ui.text.style.TextOverflow
@@ -197,6 +199,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PersistenceManager.setContext(this)
+        initAndroidAudioOutput(this)
         com.groovebox.midi.MidiConfigStore.load()
         mediaProjectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         
@@ -288,6 +291,7 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) { splashScreenStatus = "Initializing Audio Engine..." }
                 nativeLib.init()
                 nativeLib.setAppDataDir(filesDir.absolutePath)
+                nativeLib.setAudioOutputDevice(AudioOutputManager.selectedDeviceId())
                 
                 withContext(Dispatchers.Main) { splashScreenStatus = "Restoring Sample Paths..." }
                 nativeLib.loadAppState()
@@ -413,8 +417,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Ensure audio engine is explicitly resumed/started only after init completes
-        if (isNativeInitialized) nativeLib.start()
+        // Ensure audio engine is explicitly resumed/started only after init completes.
+        // Re-resolve the preferred output so a USB device reconnected while the app
+        // was paused is picked up by its new AudioDeviceInfo id.
+        if (isNativeInitialized) {
+            nativeLib.setAudioOutputDevice(AudioOutputManager.selectedDeviceId())
+            nativeLib.start()
+        }
         // A permission granted from system settings while we were paused should
         // become visible without reopening the pairing dialog.
         if (this::midiManager.isInitialized) midiManager.refreshBlePermissionState()

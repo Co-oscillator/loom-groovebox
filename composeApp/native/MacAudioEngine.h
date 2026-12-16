@@ -16,6 +16,7 @@ public:
     bool start();
     void stop();
     void refreshInputStreamState();
+    void setOutputDevice(int32_t deviceId) { (void)deviceId; }
     int getAudioThreadTid() const { return -1; }
 
     AudioEngineCore& getCore() { return *mCore; }

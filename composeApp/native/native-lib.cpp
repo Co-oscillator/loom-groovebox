@@ -370,6 +370,14 @@ Java_com_groovebox_NativeLib_nSetInputDevice(JNIEnv *env, jobject thiz,
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_groovebox_NativeLib_nSetAudioOutputDevice(JNIEnv *env, jobject thiz,
+                                                   jint device_id) {
+  std::shared_lock<std::shared_mutex> lock(gEngineMutex);
+  if (engine)
+    engine->setOutputDevice(device_id);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_groovebox_NativeLib_nPushSystemAudioSamples(JNIEnv *env, jobject thiz,
                                                     jfloatArray data) {
   std::shared_lock<std::shared_mutex> lock(gEngineMutex);

@@ -1,7 +1,11 @@
 package com.groovebox
 
 actual class NativeLib {
-    actual fun init() = nInit()
+    private var mAudioOutputDeviceId: Int = 0
+    actual fun init() {
+        nInit()
+        if (mAudioOutputDeviceId != 0) nSetAudioOutputDevice(mAudioOutputDeviceId)
+    }
     actual fun start() = nStart()
     actual fun stop() = nStop()
     actual fun setTrackVolume(trackIndex: Int, volume: Float) = nSetTrackVolume(trackIndex, volume)
@@ -98,6 +102,10 @@ actual class NativeLib {
     actual fun getAllStepActiveStates(trackIndex: Int): BooleanArray = nGetAllStepActiveStates(trackIndex)
     actual fun getRecordedSampleData(trackIndex: Int, targetSampleRate: Float): FloatArray? = nGetRecordedSampleData(trackIndex, targetSampleRate)
     actual fun setInputDevice(deviceId: Int) = nSetInputDevice(deviceId)
+    actual fun setAudioOutputDevice(deviceId: Int) {
+        mAudioOutputDeviceId = deviceId
+        nSetAudioOutputDevice(deviceId)
+    }
     actual fun setRecordingLocked(locked: Boolean) = nSetRecordingLocked(locked)
     actual fun setTrackActive(trackIndex: Int, active: Boolean) = nSetTrackActive(trackIndex, active)
     actual fun setTrackPan(trackIndex: Int, pan: Float) = nSetTrackPan(trackIndex, pan)
@@ -212,6 +220,7 @@ actual class NativeLib {
     private external fun nGetAllStepActiveStates(trackIndex: Int): BooleanArray
     private external fun nGetRecordedSampleData(trackIndex: Int, targetSampleRate: Float): FloatArray?
     private external fun nSetInputDevice(deviceId: Int)
+    private external fun nSetAudioOutputDevice(deviceId: Int)
     private external fun nSetRecordingLocked(locked: Boolean)
     private external fun nSetTrackActive(trackIndex: Int, active: Boolean)
     private external fun nSetTrackDisabled(trackIndex: Int, disabled: Boolean)

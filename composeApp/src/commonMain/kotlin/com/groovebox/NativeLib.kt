@@ -92,6 +92,7 @@ expect class NativeLib() {
     fun getAllStepActiveStates(trackIndex: Int): BooleanArray
     fun getRecordedSampleData(trackIndex: Int, targetSampleRate: Float): FloatArray?
     fun setInputDevice(deviceId: Int)
+    fun setAudioOutputDevice(deviceId: Int)
     fun setRecordingLocked(locked: Boolean)
     fun setTrackActive(trackIndex: Int, active: Boolean)
     fun setTrackPan(trackIndex: Int, pan: Float)

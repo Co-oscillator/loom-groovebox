@@ -132,7 +132,7 @@ class ControlSurfaceController {
     /** Called by the ViewModel with normalized 0..1 value. */
     var applyValue: ((ControlSurfaceControl, Float) -> Unit)? = null
 
-    /** Called on button CC press/release (index 0..9, down). */
+    /** Called on button CC press/release (index 0..12, down). */
     var onButton: ((Int, Boolean) -> Unit)? = null
 
     private val buttonsDown = mutableSetOf<Int>()
@@ -232,7 +232,7 @@ class ControlSurfaceController {
         val status = data[0].toInt() and 0xFF
         if ((status and 0xF0) != 0xB0) return false
         val cc = data[1].toInt() and 0x7F
-        return cc in 22..30 || cc in 102..112
+        return cc in 22..30 || cc in 102..114
     }
 
     /**
@@ -265,7 +265,7 @@ class ControlSurfaceController {
                 bank(value, tab)
                 return true
             }
-            in 102..112 -> {
+            in 102..114 -> {
                 val index = cc - 102
                 val isDown = value > 0
                 val wasDown = buttonsDown.contains(index)

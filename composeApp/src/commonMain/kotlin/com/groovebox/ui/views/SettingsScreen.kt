@@ -455,7 +455,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("FM-1 Control-Surface UI", style = MaterialTheme.typography.labelMedium, color = Color.White)
                         Text(
-                            "Drawer, Param/FX bank bar and knob badges. Hidden frees CC 22–30 and 102–112.",
+                            "Drawer, Param/FX bank bar and knob badges. Hidden frees CC 22–30 and 102–114.",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.Gray
                         )

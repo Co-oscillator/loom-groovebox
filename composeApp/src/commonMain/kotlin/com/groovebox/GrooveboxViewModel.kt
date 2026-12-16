@@ -99,13 +99,14 @@ class GrooveboxViewModel(
                     8 -> toggleTransportFromSurface()
                     9 -> toggleRecordFromSurface()
                     10 -> setSelectedTab(2)  // SEQ
-                    11, 12 -> {               // OCT- / OCT+ : previous / next track
-                        val count = state.tracks.size
-                        if (count > 0) {
-                            val delta = if (index == 12) 1 else -1
-                            setSelectedTrack(((state.selectedTrackIndex + delta) % count + count) % count)
-                        }
-                    }
+                }
+            }
+        }
+        controlSurface.onTrackStep = { delta ->
+            if (delta != 0) {
+                val count = state.tracks.size
+                if (count > 0) {
+                    setSelectedTrack(((state.selectedTrackIndex + delta) % count + count) % count)
                 }
             }
         }

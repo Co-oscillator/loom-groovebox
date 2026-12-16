@@ -132,8 +132,11 @@ class ControlSurfaceController {
     /** Called by the ViewModel with normalized 0..1 value. */
     var applyValue: ((ControlSurfaceControl, Float) -> Unit)? = null
 
-    /** Called on button CC press/release (index 0..12, down). */
+    /** Called on button CC press/release (index 0..10, down). */
     var onButton: ((Int, Boolean) -> Unit)? = null
+
+    /** Called when the FM-1 SELECT encoder steps tracks (CC 30, value - 64). */
+    var onTrackStep: ((Int) -> Unit)? = null
 
     private val buttonsDown = mutableSetOf<Int>()
 
@@ -232,7 +235,7 @@ class ControlSurfaceController {
         val status = data[0].toInt() and 0xFF
         if ((status and 0xF0) != 0xB0) return false
         val cc = data[1].toInt() and 0x7F
-        return cc in 22..30 || cc in 102..114
+        return cc in 22..30 || cc in 102..112
     }
 
     /**
@@ -261,11 +264,10 @@ class ControlSurfaceController {
                 return true
             }
             30 -> {
-                noteTab(tab)
-                bank(value, tab)
+                onTrackStep?.invoke(value - 64)
                 return true
             }
-            in 102..114 -> {
+            in 102..112 -> {
                 val index = cc - 102
                 val isDown = value > 0
                 val wasDown = buttonsDown.contains(index)
@@ -293,15 +295,6 @@ class ControlSurfaceController {
         }
         val target = targetForSlot(lastScreen, slot) ?: return
         applyValue?.invoke(target, value / 127f)
-    }
-
-    private fun bank(value: Int, tab: Int) {
-        val screen = screenForTab(tab)
-        val list = sections[screen].orEmpty()
-        if (list.isEmpty()) return
-        lastScreen = screen
-        val index = ((value * list.size) / 128).coerceIn(0, list.lastIndex)
-        activeIndices = activeIndices + (screen to index)
     }
 
     fun stepBank(delta: Int, tab: Int) {

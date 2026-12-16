@@ -37,7 +37,20 @@ class ControlSurfaceControllerTest {
     }
 
     @Test
-    fun bankScrollMovesToTheNextUiBox() {
+    fun selectEncoderStepsTracksRelativeToCentre() {
+        val controller = ControlSurfaceController()
+        val steps = mutableListOf<Int>()
+        controller.onTrackStep = { steps += it }
+
+        assertTrue(controller.handleCC(30, 65, tab = 1))
+        assertTrue(controller.handleCC(30, 63, tab = 1))
+        assertTrue(controller.handleCC(30, 68, tab = 1))
+        assertTrue(controller.handleCC(30, 64, tab = 1))
+        assertEquals(listOf(1, -1, 4, 0), steps)
+    }
+
+    @Test
+    fun bankButtonsStillMoveBetweenUiBoxes() {
         val controller = ControlSurfaceController()
         controller.publish(
             ControlSurfaceScreen.PARAM,
@@ -47,7 +60,7 @@ class ControlSurfaceControllerTest {
             )
         )
 
-        controller.handleCC(30, 64, tab = 1)
+        controller.stepBank(1, tab = 1)
         assertEquals(1, controller.activeIndex(ControlSurfaceScreen.PARAM))
         assertEquals("OSC 1", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
 
@@ -80,8 +93,8 @@ class ControlSurfaceControllerTest {
         assertTrue(controller.handleCC(30, 10, tab = 1))
         assertTrue(controller.handleCC(102, 127, tab = 1))
         assertTrue(controller.handleCC(112, 127, tab = 1))
-        assertTrue(controller.handleCC(113, 127, tab = 1))
-        assertTrue(controller.handleCC(114, 127, tab = 1))
+        assertFalse(controller.handleCC(113, 127, tab = 1))
+        assertFalse(controller.handleCC(114, 127, tab = 1))
         assertFalse(controller.handleCC(74, 10, tab = 1))
     }
 
@@ -123,20 +136,6 @@ class ControlSurfaceControllerTest {
     }
 
     @Test
-    fun octaveButtonsMapToPreviousAndNextTrackIndices() {
-        val controller = ControlSurfaceController()
-        val events = mutableListOf<Pair<Int, Boolean>>()
-        controller.onButton = { index, down -> events += index to down }
-
-        controller.handleCC(113, 127, tab = 1)
-        controller.handleCC(113, 0, tab = 1)
-        controller.handleCC(114, 127, tab = 1)
-        controller.handleCC(114, 0, tab = 1)
-
-        assertEquals(listOf(11 to true, 11 to false, 12 to true, 12 to false), events)
-    }
-
-    @Test
     fun removeGroupFreesIdForReuse() {
         val builder = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
         val first = builder.newGroup("FILTER")
@@ -157,8 +156,8 @@ class ControlSurfaceControllerTest {
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22, 64)))
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB3.toByte(), 30, 127)))
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 109, 127)))
-        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 113, 127)))
-        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 114, 127)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 113, 127)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 114, 127)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 74, 64)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0x90.toByte(), 22, 100)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22)))

@@ -162,4 +162,38 @@ class ControlSurfaceControllerTest {
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0x90.toByte(), 22, 100)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22)))
     }
+    @Test
+    fun slotLabelsMatchTheAndroidKnobNames() {
+        val controller = ControlSurfaceController()
+        assertEquals(listOf("K1", "K2", "K3", "K4", "K1S", "K2S", "K3S", "K4S"),
+            (0..7).map { controller.slotLabel(it) })
+    }
+
+    @Test
+    fun voiceBanksComeFirstAndBankSelectWalksThem() {
+        val builder = ControlSurfaceScreenBuilder(ControlSurfaceScreen.PARAM, scopeKey = "SUBTRACTIVE")
+        val tune = builder.newGroup("TUNE")
+        val osc2 = builder.newGroup("OSC 2", voice = true)
+        val filter = builder.newGroup("FILTER")
+        val osc1 = builder.newGroup("OSC 1", voice = true)
+        listOf(tune, osc2, filter, osc1).forEach { group ->
+            group.register(ControlSurfaceControl(100 + builder.groups.indexOf(group), "P"))
+            builder.addGroup(group)
+        }
+        assertEquals(listOf("OSC 2", "OSC 1", "TUNE", "FILTER"),
+            builder.snapshot().map { it.title })
+
+        val controller = ControlSurfaceController()
+        controller.publish(ControlSurfaceScreen.PARAM, builder.snapshot())
+        assertEquals("OSC 2", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        controller.stepBank(1, tab = 1)
+        assertEquals("OSC 1", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        controller.stepBank(1, tab = 1)
+        assertEquals("TUNE", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        controller.stepBank(1, tab = 1)
+        assertEquals("FILTER", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        controller.stepBank(1, tab = 1)
+        assertEquals("OSC 2", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+    }
+
 }

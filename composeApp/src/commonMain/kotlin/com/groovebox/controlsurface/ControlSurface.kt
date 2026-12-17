@@ -35,7 +35,8 @@ data class ControlSurfaceSection(
 @Stable
 class ControlSurfaceGroupBuilder(
     val id: String,
-    val title: String
+    val title: String,
+    val voice: Boolean = false
 ) {
     val controls = mutableStateListOf<ControlSurfaceControl>()
 
@@ -63,7 +64,7 @@ class ControlSurfaceScreenBuilder(
     val groups = mutableStateListOf<ControlSurfaceGroupBuilder>()
     private val usedIds = mutableSetOf<String>()
 
-    fun newGroup(title: String): ControlSurfaceGroupBuilder {
+    fun newGroup(title: String, voice: Boolean = false): ControlSurfaceGroupBuilder {
         val scope = if (scopeKey.isBlank()) "" else "$scopeKey:"
         val base = "${screen.name}:$scope${title.uppercase().replace(' ', '_')}"
         var id = base
@@ -73,7 +74,7 @@ class ControlSurfaceScreenBuilder(
             id = "$base#$suffix"
         }
         usedIds.add(id)
-        return ControlSurfaceGroupBuilder(id, title)
+        return ControlSurfaceGroupBuilder(id, title, voice)
     }
 
     fun addGroup(group: ControlSurfaceGroupBuilder) {
@@ -89,7 +90,7 @@ class ControlSurfaceScreenBuilder(
     }
 
     fun snapshot(): List<ControlSurfaceSection> =
-        groups.mapNotNull { it.toSection(screen) }
+        groups.sortedBy { if (it.voice) 0 else 1 }.mapNotNull { it.toSection(screen) }
 }
 
 /**
@@ -315,17 +316,19 @@ val LocalControlSurfaceScreen = compositionLocalOf<ControlSurfaceScreenBuilder?>
 val LocalControlSurfaceGroup = compositionLocalOf<ControlSurfaceGroupBuilder?> { null }
 
 /**
- * Wraps one visual UI box (CompactParameterBox, ParameterGroup, Pedal) and
- * registers its knobs in display order for the FM-1 surface.
+ * Wraps one visual UI box (CompactParameterBox, ParameterGroup, Pedal) or one
+ * instrument voice (oscillator, FM operator, drum voice) and registers its
+ * knobs in display order for the FM-1 surface. Voice groups sort ahead of
+ * global boxes so the default knob banks walk the instrument's voices first.
  */
 @Composable
-fun ControlSurfaceGroup(title: String, content: @Composable () -> Unit) {
+fun ControlSurfaceGroup(title: String, voice: Boolean = false, content: @Composable () -> Unit) {
     val screen = LocalControlSurfaceScreen.current
     if (screen == null) {
         content()
         return
     }
-    val group = remember(screen, title) { screen.newGroup(title) }
+    val group = remember(screen, title) { screen.newGroup(title, voice) }
     CompositionLocalProvider(LocalControlSurfaceGroup provides group) {
         content()
     }

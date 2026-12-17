@@ -136,46 +136,54 @@ private fun ParametersScreenContent(
     var showPresetBrowser by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        // Premium Title Bar with Centered Action Buttons
+        // Compact title bar: engine label + equally sized action buttons (52 x 42, matching SAVE)
         val engineColor = getEngineColor(track.engineType)
+        val displayName = track.engineType.name.replace("_", "\n")
+        val longestEngineLine = displayName.split('\n').maxOfOrNull { it.length } ?: 0
+        val engineFontSize = when {
+            longestEngineLine >= 10 -> 10.sp
+            longestEngineLine >= 7 -> 12.sp
+            longestEngineLine >= 5 -> 14.sp
+            else -> 16.sp
+        }
+        val headerButtonWidth = 52.dp
+        val headerButtonHeight = 42.dp
+        val headerButtonShape = RoundedCornerShape(4.dp)
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Engine Name Label
+            // Left: Engine Name Label (sized down so it stays on its line(s))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                EngineIcon(type = track.engineType, modifier = Modifier.size(24.dp), color = engineColor)
-                Spacer(modifier = Modifier.width(8.dp))
-                val displayName = track.engineType.name.replace("_", "\n")
+                EngineIcon(type = track.engineType, modifier = Modifier.size(20.dp), color = engineColor)
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    displayName, 
-                    color = engineColor, 
-                    fontSize = if (displayName.length > 8) 12.sp else 18.sp, 
+                    displayName,
+                    color = engineColor,
+                    fontSize = engineFontSize,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp,
-                    lineHeight = 12.sp
+                    letterSpacing = 0.5.sp,
+                    lineHeight = (engineFontSize.value + 1f).sp,
+                    maxLines = if (displayName.contains('\n')) 2 else 1,
+                    softWrap = displayName.contains('\n'),
+                    overflow = TextOverflow.Clip
                 )
             }
-            
-             // Center: Test Note, Default Patch (as pair)
+
+            // Center: Test Note, Reset Default, Randomize (all 52 x 42)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val buttonWidth = 70.dp
-                val buttonHeight = 42.dp
-                val buttonShape = RoundedCornerShape(4.dp)
-                
-                // Test Note Button (with proper press detection)
                 var isPressed by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
-                        .size(width = 60.dp, height = buttonHeight)
-                        .background(if (isPressed) Color.Cyan.copy(alpha = 0.3f) else Color.DarkGray, buttonShape)
+                        .size(width = headerButtonWidth, height = headerButtonHeight)
+                        .background(if (isPressed) Color.Cyan.copy(alpha = 0.3f) else Color.DarkGray, headerButtonShape)
                         .pointerInput(trackIndex) {
                             detectTapGestures(
                                 onPress = {
@@ -192,46 +200,44 @@ private fun ParametersScreenContent(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("♪ ♫", fontSize = 16.sp, color = Color.Cyan, fontWeight = FontWeight.Bold)
+                    Text("♪ ♫", fontSize = 14.sp, color = Color.Cyan, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
-                
+
                 // Default Patch Button (LOAD)
                 Button(
-                    onClick = { 
+                    onClick = {
                          nativeLib.restoreTrackPreset(trackIndex)
                          // Refresh State from Engine
                          val allParams = nativeLib.getAllTrackParameters(trackIndex)
                          if (allParams.isNotEmpty()) {
                              val paramMap = allParams.mapIndexed { idx, value -> idx to value }.toMap()
-                             onStateChange(state.copy(tracks = state.tracks.mapIndexed { i, t -> 
-                                if (i == trackIndex) t.copy(parameters = paramMap) else t 
+                             onStateChange(state.copy(tracks = state.tracks.mapIndexed { i, t ->
+                                if (i == trackIndex) t.copy(parameters = paramMap) else t
                              }))
                          }
                     },
-                    modifier = Modifier.size(width = buttonWidth, height = buttonHeight),
+                    modifier = Modifier.size(width = headerButtonWidth, height = headerButtonHeight),
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
-                    shape = buttonShape
+                    shape = headerButtonShape
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("RESET", fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp)
-                        Text("DEFAULT", fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp)
+                        Text("RESET", fontSize = 7.5.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp, maxLines = 1)
+                        Text("DEFAULT", fontSize = 7.5.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp, maxLines = 1)
                     }
                 }
-                Spacer(modifier = Modifier.width(4.dp))
                 RandomizeButton(trackIndex, state, onStateChange, nativeLib)
             }
-            
-            // Right: MIDI Learn Toggle & Preset/Seq Management
+
+            // Right: Preset management + MIDI Learn (all 52 x 42, matching SAVE)
             Row(
-                modifier = Modifier.weight(1.5f),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Preset Management
                 var showPresetLoad by remember { mutableStateOf(false) }
                 var showPresetSave by remember { mutableStateOf(false) }
-                
+
                 if (showPresetSave) {
                      val defaultDir = File(File(PersistenceManager.getLoomFolder(), "Presets"), track.engineType.name).apply { if(!exists()) mkdirs() }
                      NativeFileDialog(
@@ -243,7 +249,7 @@ private fun ParametersScreenContent(
                             var name = File(path).name
                             if (name.endsWith(".gbp")) name = name.removeSuffix(".gbp")
                             if (name.endsWith(".wav")) name = name.removeSuffix(".wav")
-                            
+
                             PersistenceManager.saveTrackPreset(track, name)
                         },
                         isSave = true,
@@ -252,7 +258,7 @@ private fun ParametersScreenContent(
                         title = "SAVE PRESET"
                      )
                 }
-                
+
                 if (showPresetLoad) {
                      val defaultDir = File(File(PersistenceManager.getLoomFolder(), "Presets"), track.engineType.name).apply { if(!exists()) mkdirs() }
                      NativeFileDialog(
@@ -267,7 +273,7 @@ private fun ParametersScreenContent(
                                 loadedState.parameters.forEach { (id, value) ->
                                     nativeLib.setParameter(trackIndex, id, value)
                                 }
-                                
+
                                 // 2. RELOAD SAMPLE: If preset includes a sample path, reload it
                                 val samplePath = loadedState.lastSamplePath
                                 if (!samplePath.isNullOrEmpty()) {
@@ -281,10 +287,10 @@ private fun ParametersScreenContent(
                                         platformShowMessage("Sample not found: ${sampleFile.name}\nUse LOAD to browse for it.")
                                     }
                                 }
-                                
+
                                 // 3. SYNC UI: Update Kotlin State
-                                onStateChange(state.copy(tracks = state.tracks.mapIndexed { i, t -> 
-                                    if (i == trackIndex) loadedState.copy(id = t.id) else t 
+                                onStateChange(state.copy(tracks = state.tracks.mapIndexed { i, t ->
+                                    if (i == trackIndex) loadedState.copy(id = t.id) else t
                                 }))
                             }
                         },
@@ -295,50 +301,46 @@ private fun ParametersScreenContent(
                      )
                 }
 
-                // Buttons
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                         Button(onClick = { showPresetLoad = true }, 
-                            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(52.dp, 42.dp), 
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
-                            shape = RoundedCornerShape(4.dp)) { Text("LOAD", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                            
-                         Button(onClick = { showPresetSave = true }, 
-                            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(52.dp, 42.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
-                            shape = RoundedCornerShape(4.dp)) { Text("SAVE", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                Button(onClick = { showPresetLoad = true },
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(headerButtonWidth, headerButtonHeight),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
+                    shape = headerButtonShape) { Text("LOAD", fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 
-                         Button(onClick = { showPresetBrowser = true },
-                            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(68.dp, 42.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B5E20), contentColor = Color(0xFFB9F6CA)),
-                            shape = RoundedCornerShape(4.dp)) { Text("PRESETS", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                    }
-                }
+                Button(onClick = { showPresetSave = true },
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(headerButtonWidth, headerButtonHeight),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
+                    shape = headerButtonShape) { Text("SAVE", fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
 
-                Spacer(modifier = Modifier.width(8.dp))
-                
+                Button(onClick = { showPresetBrowser = true },
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(headerButtonWidth, headerButtonHeight),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B5E20), contentColor = Color(0xFFB9F6CA)),
+                    shape = headerButtonShape) { Text("PRESETS", fontSize = 7.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+
                 Button(
-                    onClick = { 
+                    onClick = {
                         val newActive = !state.midiLearnActive
                         onStateChange(state.copy(
                             midiLearnActive = newActive,
                             midiLearnStep = if (newActive) 1 else 0,
                             midiLearnSelectedStrip = null
-                        )) 
+                        ))
                     },
-                    modifier = Modifier.height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.size(headerButtonWidth, headerButtonHeight),
+                    contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (state.midiLearnActive) Color.Red else Color.DarkGray,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(4.dp)
+                    shape = headerButtonShape
                 ) {
-                    Text(if (state.midiLearnActive) "MIDI LRN" else "MIDI LRN", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("MIDI LRN", fontSize = 7.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
-        
+
         Spacer(modifier = Modifier.height(8.dp))
         Spacer(modifier = Modifier.height(8.dp))
         
@@ -480,12 +482,12 @@ fun TestTriggerButton(trackIndex: Int, track: TrackState, nativeLib: NativeLib, 
 fun RandomizeButton(trackIndex: Int, state: GrooveboxState, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib) {
     Button(
         onClick = { randomizeTrackParameters(trackIndex, state, onStateChange, nativeLib) },
-        modifier = Modifier.size(width = 70.dp, height = 42.dp),
+        modifier = Modifier.size(width = 52.dp, height = 42.dp),
         contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray, contentColor = Color.White),
         shape = RoundedCornerShape(4.dp)
     ) {
-        DiceIcon(modifier = Modifier.size(24.dp), color = Color.White)
+        DiceIcon(modifier = Modifier.size(22.dp), color = Color.White)
     }
 }
 
@@ -1476,7 +1478,7 @@ fun SubtractiveParameters(state: GrooveboxState, trackIndex: Int, onStateChange:
         // TOP ROW: OSC 1, OSC 2, SUB OSC, TUNE (4 Boxes)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             // OSC 1 (5 Knobs)
-            CompactParameterBox(title = "OSC 1", startColor = themeColor, modifier = Modifier.weight(1f)) {
+            CompactParameterBox(title = "OSC 1", startColor = themeColor, modifier = Modifier.weight(1f), controlSurfaceVoice = true) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Knob("SHAPE", 0.0f, 104, state, onStateChange, nativeLib, knobSize = 32.dp, valueFormatter = waveFormatter)
                     Knob("LVL", 0.7f, 107, state, onStateChange, nativeLib, knobSize = 32.dp)
@@ -1489,7 +1491,7 @@ fun SubtractiveParameters(state: GrooveboxState, trackIndex: Int, onStateChange:
             }
 
             // OSC 2 (5 Knobs)
-            CompactParameterBox(title = "OSC 2", startColor = themeColor, modifier = Modifier.weight(1f)) {
+            CompactParameterBox(title = "OSC 2", startColor = themeColor, modifier = Modifier.weight(1f), controlSurfaceVoice = true) {
                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Knob("SHAPE", 0.5f, 105, state, onStateChange, nativeLib, knobSize = 32.dp, valueFormatter = waveFormatter)
                     Knob("LVL", 0.4f, 108, state, onStateChange, nativeLib, knobSize = 32.dp)
@@ -1502,7 +1504,7 @@ fun SubtractiveParameters(state: GrooveboxState, trackIndex: Int, onStateChange:
             }
             
             // SUB OSC (5 Knobs)
-            CompactParameterBox(title = "SUB OSC", startColor = themeColor, modifier = Modifier.weight(1f)) {
+            CompactParameterBox(title = "SUB OSC", startColor = themeColor, modifier = Modifier.weight(1f), controlSurfaceVoice = true) {
                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Knob("SHAPE", 0.0f, 155, state, onStateChange, nativeLib, knobSize = 32.dp, valueFormatter = waveFormatter)
                     Knob("VOL", 0.4f, 109, state, onStateChange, nativeLib, knobSize = 32.dp)
@@ -1514,12 +1516,21 @@ fun SubtractiveParameters(state: GrooveboxState, trackIndex: Int, onStateChange:
                 }
             }
             
-            // TUNE (3 Knobs)
-            CompactParameterBox(title = "TUNE", startColor = themeColor, modifier = Modifier.weight(0.7f)) { // Slightly smaller weight
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Knob("NOISE", 0.0f, 110, state, onStateChange, nativeLib, knobSize = 32.dp)
-                    Knob("DETUN", 0.1f, 106, state, onStateChange, nativeLib, knobSize = 32.dp)
-                    Knob("GLIDE", 0.0f, 355, state, onStateChange, nativeLib, knobSize = 32.dp)
+            // TUNE (3 Knobs in a balanced 2x2 grid)
+            CompactParameterBox(title = "TUNE", startColor = themeColor, modifier = Modifier.weight(1f)) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Knob("NOISE", 0.0f, 110, state, onStateChange, nativeLib, knobSize = 32.dp)
+                    }
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Knob("DETUN", 0.1f, 106, state, onStateChange, nativeLib, knobSize = 32.dp)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Knob("GLIDE", 0.0f, 355, state, onStateChange, nativeLib, knobSize = 32.dp)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1792,6 +1803,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("KICK", voice = true) {
             val drumIndex = 0
             val note = 60
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -1844,6 +1856,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Tone", 0.8f, 601, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Tune", 0.25f, 602, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.8f, 605, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
         
         // Snare
@@ -1856,6 +1869,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("SNARE", voice = true) {
             val drumIndex = 1
             val note = 61
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -1908,6 +1922,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Snap", 0.4f, 613, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Tune", 0.33f, 612, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.8f, 615, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
         
         // Rim
@@ -1920,6 +1935,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("RIM", voice = true) {
             val drumIndex = 2
             val note = 62
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -1978,6 +1994,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Col", 0.0f, 621, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Tune", 0.5f, 622, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.8f, 625, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
         
         // Hat Closed
@@ -1990,6 +2007,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("HAT C", voice = true) {
             val drumIndex = 3
             val note = 63
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -2044,6 +2062,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Dcy", 0.1f, 630, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Col", 0.8f, 631, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.8f, 635, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
         
         // Hat Open
@@ -2056,6 +2075,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("HAT O", voice = true) {
             val drumIndex = 4
             val note = 64
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -2109,6 +2129,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Dcy", 0.4f, 640, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Col", 0.8f, 641, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.8f, 645, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
         
         // Cymbal
@@ -2121,6 +2142,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
+            ControlSurfaceGroup("CYMBAL", voice = true) {
             val drumIndex = 5
             val note = 65
             val isSelectedForSidechain = state.isSelectingSidechain && state.sidechainSourceTrack == trackIndex && state.sidechainSourceDrumIdx == drumIndex
@@ -2181,6 +2203,7 @@ fun AnalogDrumParameters(state: GrooveboxState, trackIndex: Int, onStateChange: 
             Knob("Dcy", 0.8f, 650, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Col", 0.7f, 651, state, onStateChange, nativeLib, knobSize = knobSize)
             Knob("Gain", 0.6f, 655, state, onStateChange, nativeLib, knobSize = knobSize)
+            }
         }
     }
 }
@@ -2212,33 +2235,35 @@ fun FmDrumParameters(viewModel: com.groovebox.GrooveboxViewModel, trackIndex: In
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            nativeLib.setSelectedFmDrumInstrument(trackIndex, i)
-                            viewModel.setSelectedFmDrumInstrument(trackIndex, i)
-                            nativeLib.triggerNote(trackIndex, 60 + i, 100)
-                        }
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(name, style = MaterialTheme.typography.labelMedium, color = Color(0xFFEEEEEE), maxLines = 1)
-                    
-                    EngineIcon(
-                        type = EngineType.FM_DRUM,
-                        modifier = Modifier.size(32.dp),
-                        color = getEngineColor(EngineType.FM_DRUM)
-                    )
-                }
-                
-                Divider(color = Color.White.copy(alpha = 0.05f))
+                ControlSurfaceGroup(name, voice = true) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                nativeLib.setSelectedFmDrumInstrument(trackIndex, i)
+                                viewModel.setSelectedFmDrumInstrument(trackIndex, i)
+                                nativeLib.triggerNote(trackIndex, 60 + i, 100)
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(name, style = MaterialTheme.typography.labelMedium, color = Color(0xFFEEEEEE), maxLines = 1)
 
-                Knob("PITCH", 0.5f, baseId, state, onStateChange, nativeLib, knobSize = 36.dp)
-                Knob("SNAP", 0.1f, baseId + 1, state, onStateChange, nativeLib, knobSize = 36.dp)
-                Knob("DECAY", 0.3f, baseId + 2, state, onStateChange, nativeLib, knobSize = 36.dp)
-                Knob("LVL", 0.8f, baseId + 5, state, onStateChange, nativeLib, knobSize = 36.dp)
+                        EngineIcon(
+                            type = EngineType.FM_DRUM,
+                            modifier = Modifier.size(32.dp),
+                            color = getEngineColor(EngineType.FM_DRUM)
+                        )
+                    }
+
+                    Divider(color = Color.White.copy(alpha = 0.05f))
+
+                    Knob("PITCH", 0.5f, baseId, state, onStateChange, nativeLib, knobSize = 36.dp)
+                    Knob("SNAP", 0.1f, baseId + 1, state, onStateChange, nativeLib, knobSize = 36.dp)
+                    Knob("DECAY", 0.3f, baseId + 2, state, onStateChange, nativeLib, knobSize = 36.dp)
+                    Knob("LVL", 0.8f, baseId + 5, state, onStateChange, nativeLib, knobSize = 36.dp)
+                }
             }
         }
     }
@@ -2532,7 +2557,7 @@ fun FmParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Grooveb
             }
         }
 
-        // 6-Operator Grid (Restored)
+        // 6-Operator Grid (Restored): each operator is one FM voice bank for FM-1 knobs
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2542,79 +2567,78 @@ fun FmParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Grooveb
                 val baseId = 160 + opIdx * 6
                 Column(
                     modifier = Modifier
-                        .width(120.dp) 
+                        .width(120.dp)
                         .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(8.dp))
                         .padding(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val isActive = (track.fmActiveMask and (1 shl opIdx)) != 0
-                    val isCarrier = (track.fmCarrierMask and (1 shl opIdx)) != 0
-                    
-                    val (buttonColor, textColor, stateLabel) = when {
-                        !isActive -> Triple(Color.Black, Color.White, "OFF")
-                        isCarrier -> Triple(Color(0xFF00FF00), Color.Black, "CAR")
-                        else -> Triple(Color(0xFFFF00FF), Color.White, "MOD")
-                    }
+                    ControlSurfaceGroup("OP ${opIdx + 1}", voice = true) {
+                        val isActive = (track.fmActiveMask and (1 shl opIdx)) != 0
+                        val isCarrier = (track.fmCarrierMask and (1 shl opIdx)) != 0
 
-                    Button(
-                        onClick = { 
-                            var nextActive = isActive
-                            var nextCarrier = isCarrier
-                            
-                            // Cycle: MOD (Active=1, Carr=0) -> CAR (Active=1, Carr=1) -> OFF (Active=0, Carr=0) -> MOD...
-                            if (isActive && !isCarrier) { // MOD -> CAR
-                                nextCarrier = true
-                            } else if (isActive && isCarrier) { // CAR -> OFF
-                                nextActive = false
-                                nextCarrier = false
-                            } else { // OFF -> MOD
-                                nextActive = true
-                                nextCarrier = false
+                        val (buttonColor, textColor, stateLabel) = when {
+                            !isActive -> Triple(Color.Black, Color.White, "OFF")
+                            isCarrier -> Triple(Color(0xFF00FF00), Color.Black, "CAR")
+                            else -> Triple(Color(0xFFFF00FF), Color.White, "MOD")
+                        }
+
+                        Button(
+                            onClick = {
+                                var nextActive = isActive
+                                var nextCarrier = isCarrier
+
+                                // Cycle: MOD (Active=1, Carr=0) -> CAR (Active=1, Carr=1) -> OFF (Active=0, Carr=0) -> MOD...
+                                if (isActive && !isCarrier) { // MOD -> CAR
+                                    nextCarrier = true
+                                } else if (isActive && isCarrier) { // CAR -> OFF
+                                    nextActive = false
+                                    nextCarrier = false
+                                } else { // OFF -> MOD
+                                    nextActive = true
+                                    nextCarrier = false
+                                }
+
+                                onStateChange(state.copy(tracks = state.tracks.mapIndexed { idx, t ->
+                                    if (idx == trackIndex) t.copy(fmActiveMask = if (nextActive) t.fmActiveMask or (1 shl opIdx) else t.fmActiveMask and (1 shl opIdx).inv(),
+                                                                fmCarrierMask = if (nextCarrier) t.fmCarrierMask or (1 shl opIdx) else t.fmCarrierMask and (1 shl opIdx).inv()) else t
+                                }))
+                                nativeLib.setParameter(trackIndex, 153, (if (nextCarrier) track.fmCarrierMask or (1 shl opIdx) else track.fmCarrierMask and (1 shl opIdx).inv()).toFloat())
+                                nativeLib.setParameter(trackIndex, 155, (if (nextActive) track.fmActiveMask or (1 shl opIdx) else track.fmActiveMask and (1 shl opIdx).inv()).toFloat())
+                            },
+                            modifier = Modifier.size(width = 56.dp, height = 36.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
+                            border = if (!isActive) BorderStroke(1.dp, Color.LightGray) else null
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text("${opIdx + 1}", color = textColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(stateLabel, color = textColor, style = MaterialTheme.typography.labelSmall, fontSize = 8.sp)
                             }
+                        }
 
-                            onStateChange(state.copy(tracks = state.tracks.mapIndexed { idx, t ->
-                                if (idx == trackIndex) t.copy(fmActiveMask = if (nextActive) t.fmActiveMask or (1 shl opIdx) else t.fmActiveMask and (1 shl opIdx).inv(),
-                                                            fmCarrierMask = if (nextCarrier) t.fmCarrierMask or (1 shl opIdx) else t.fmCarrierMask and (1 shl opIdx).inv()) else t
-                            }))
-                            nativeLib.setParameter(trackIndex, 153, (if (nextCarrier) track.fmCarrierMask or (1 shl opIdx) else track.fmCarrierMask and (1 shl opIdx).inv()).toFloat())
-                            nativeLib.setParameter(trackIndex, 155, (if (nextActive) track.fmActiveMask or (1 shl opIdx) else track.fmActiveMask and (1 shl opIdx).inv()).toFloat())
-                        },
+                        Divider(color = Color.White.copy(alpha = 0.1f))
 
-                        modifier = Modifier.size(width = 56.dp, height = 36.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
-                        border = if (!isActive) BorderStroke(1.dp, Color.LightGray) else null
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Text("${opIdx + 1}", color = textColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(stateLabel, color = textColor, style = MaterialTheme.typography.labelSmall, fontSize = 8.sp)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            Knob("LVL", 0.0f, baseId, state, onStateChange, nativeLib, knobSize = 24.dp)
+                            Knob("RAT", 1.0f, baseId + 1, state, onStateChange, nativeLib, knobSize = 24.dp, valueFormatter = { v -> String.format("%.1f", v) })
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            Knob("Atk", 0.0f, baseId + 2, state, onStateChange, nativeLib, knobSize = 24.dp)
+                            Knob("Dec", 0.0f, baseId + 3, state, onStateChange, nativeLib, knobSize = 24.dp)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            Knob("Sus", 1.0f, baseId + 4, state, onStateChange, nativeLib, knobSize = 24.dp)
+                            Knob("Rel", 0.0f, baseId + 5, state, onStateChange, nativeLib, knobSize = 24.dp)
                         }
                     }
-
-                    Divider(color = Color.White.copy(alpha = 0.1f))
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Knob("LVL", 0.0f, baseId, state, onStateChange, nativeLib, knobSize = 24.dp)
-                        Knob("RAT", 1.0f, baseId + 1, state, onStateChange, nativeLib, knobSize = 24.dp, valueFormatter = { v -> String.format("%.1f", v) })
-                    }
-                    
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         Knob("Atk", 0.0f, baseId + 2, state, onStateChange, nativeLib, knobSize = 24.dp)
-                         Knob("Dec", 0.0f, baseId + 3, state, onStateChange, nativeLib, knobSize = 24.dp)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         Knob("Sus", 1.0f, baseId + 4, state, onStateChange, nativeLib, knobSize = 24.dp)
-                         Knob("Rel", 0.0f, baseId + 5, state, onStateChange, nativeLib, knobSize = 24.dp)
+                }
             }
         }
     }
 }
-}
-}
-
-
 
 @Composable
 fun GranularParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (GrooveboxState) -> Unit, nativeLib: NativeLib, onRecordingSourceChange: (Int) -> Unit = {}) {
@@ -3221,6 +3245,7 @@ fun AudioInParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Gr
         InputSourceSelector(state = state, onStateChange = onStateChange, nativeLib = nativeLib)
         Spacer(modifier = Modifier.height(16.dp))
 
+        ControlSurfaceGroup("CHARACTER") {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Knob(label = "GAIN", initialValue = 0.8f, parameterId = 121, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "FOLD", initialValue = 0.0f, parameterId = 122, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
@@ -3263,6 +3288,7 @@ fun AudioInParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Gr
                 }
             }
         }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
         Text("CHARACTER EQ", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEEEEEE))
@@ -3294,29 +3320,35 @@ fun AudioInParameters(state: GrooveboxState, trackIndex: Int, onStateChange: (Gr
         
         Spacer(modifier = Modifier.height(16.dp))
         
+        ControlSurfaceGroup("FILTER") {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Knob(label = "CUTOFF", initialValue = 0.5f, parameterId = 112, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "RESON", initialValue = 0.0f, parameterId = 113, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "ENV AMT", initialValue = 0.0f, parameterId = 118, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Spacer(modifier = Modifier.weight(1f))
         }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
         Text("AMP ENVELOPE", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEEEEEE))
+        ControlSurfaceGroup("AMP ENV") {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Knob(label = "Atk", initialValue = 0.1f, parameterId = 100, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Dec", initialValue = 0.5f, parameterId = 101, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Sus", initialValue = 0.8f, parameterId = 102, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Rel", initialValue = 0.2f, parameterId = 103, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
         }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
         Text("FILTER ENVELOPE", style = MaterialTheme.typography.labelMedium, color = Color(0xFFEEEEEE))
+        ControlSurfaceGroup("FILTER ENV") {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Knob(label = "Atk", initialValue = 0.01f, parameterId = 114, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Dec", initialValue = 0.1f, parameterId = 115, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Sus", initialValue = 0.0f, parameterId = 116, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
             Knob(label = "Rel", initialValue = 0.5f, parameterId = 117, state = state, onStateChange = onStateChange, nativeLib = nativeLib)
+        }
         }
     }
 }

@@ -21,6 +21,7 @@ fun CompactParameterBox(
     startColor: Color,
     endColor: Color = startColor,
     modifier: Modifier = Modifier,
+    controlSurfaceVoice: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Box(
@@ -49,7 +50,7 @@ fun CompactParameterBox(
                 verticalArrangement = Arrangement.spacedBy(4.dp), // Tight spacing between rows
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ControlSurfaceGroup(title) { content() }
+                ControlSurfaceGroup(title, voice = controlSurfaceVoice) { content() }
             }
         }
     }

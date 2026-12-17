@@ -166,10 +166,10 @@ class GrooveboxViewModel(
             val track = state.tracks[index]
             val isDrum = track.engineType == EngineType.FM_DRUM || track.engineType == EngineType.ANALOG_DRUM
             
-            // Re-sync active routings with the new track's engine type
-            val stripAssignments = state.engineTypeStripAssignments[track.engineType] 
+            // Re-sync active routings with the new track's engine type (never leave the Play screen empty)
+            val stripAssignments = state.engineTypeStripAssignments[track.engineType]?.takeIf { it.size >= 4 }
                 ?: com.groovebox.utils.getDefaultStripAssignments(track.engineType)
-            val knobAssignments = state.engineTypeKnobAssignments[track.engineType] 
+            val knobAssignments = state.engineTypeKnobAssignments[track.engineType]?.takeIf { it.size >= 4 }
                 ?: com.groovebox.utils.getDefaultKnobAssignments(track.engineType)
 
             state = state.copy(

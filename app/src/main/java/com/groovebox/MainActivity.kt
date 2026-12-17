@@ -806,13 +806,13 @@ fun MainScreen(
         var newState = latestState
         var changed = false
 
-        if (savedStrips != latestState.stripRoutings) {
+        if (latestState.stripRoutings.size >= 4 && savedStrips != latestState.stripRoutings) {
             val newMap = (latestState.engineTypeStripAssignments ?: emptyMap()).toMutableMap()
             newMap[currentEngine] = latestState.stripRoutings
             newState = newState.copy(engineTypeStripAssignments = newMap)
             changed = true
         }
-        if (savedKnobs != latestState.knobRoutings) {
+        if (latestState.knobRoutings.size >= 4 && savedKnobs != latestState.knobRoutings) {
             val newMap = (latestState.engineTypeKnobAssignments ?: emptyMap()).toMutableMap()
             newMap[currentEngine] = latestState.knobRoutings
             newState = newState.copy(engineTypeKnobAssignments = newMap)
@@ -831,14 +831,16 @@ fun MainScreen(
         val currentTrack = latestState.tracks[latestState.selectedTrackIndex]
         val currentEngine = currentTrack.engineType
         
-        // Strips
+        // Strips (always restore a full set of four so the Play screen never loses its sliders)
         val savedStrips = (latestState.engineTypeStripAssignments ?: emptyMap())[currentEngine]
-        val newStrips = savedStrips ?: List(4) { i -> StripRouting(stripIndex = i) }
-        
+        val newStrips = savedStrips?.takeIf { it.size >= 4 }
+            ?: com.groovebox.utils.getDefaultStripAssignments(currentEngine)
+
         // Knobs
         val savedKnobs = (latestState.engineTypeKnobAssignments ?: emptyMap())[currentEngine]
-        val newKnobs = savedKnobs ?: List(4) { i -> StripRouting(stripIndex = i + 4, parameterName = "Knob ${i+1}") }
-        
+        val newKnobs = savedKnobs?.takeIf { it.size >= 4 }
+            ?: com.groovebox.utils.getDefaultKnobAssignments(currentEngine)
+
         if (latestState.stripRoutings != newStrips || latestState.knobRoutings != newKnobs) {
              latestOnStateChange(latestState.copy(stripRoutings = newStrips, knobRoutings = newKnobs))
         }

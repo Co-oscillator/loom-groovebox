@@ -20,7 +20,8 @@ fun getDefaultStripAssignments(engineType: EngineType): List<StripRouting> {
         EngineType.ANALOG_DRUM -> listOf("Kick Decay" to 600, "Kick Tone" to 601, "Kick Tune" to 602, "Kick Gain" to 605)
         EngineType.AUDIO_IN -> listOf("Gain" to 121, "Cutoff" to 112, "Resonance" to 113, "Env Amt" to 118)
         EngineType.SOUNDFONT -> listOf("Cutoff" to 1, "Resonance" to 2, "Env Amt" to 3, "Detune" to 6)
-        else -> emptyList()
+        EngineType.MIDI -> listOf("Volume" to 0, "Pan" to 9, "Cutoff" to 1, "Resonance" to 2)
+        else -> listOf("Cutoff" to 1, "Resonance" to 113, "Attack" to 100, "Release" to 103)
     }
     return params.mapIndexed { idx, (name, pid) -> 
         StripRouting(stripIndex = idx, parameterName = name, targetType = 1, targetId = pid) 
@@ -38,7 +39,8 @@ fun getDefaultKnobAssignments(engineType: EngineType): List<StripRouting> {
         EngineType.ANALOG_DRUM -> listOf("Rim Decay" to 620, "Rim Color" to 621, "CH Decay" to 630, "CH Color" to 631)
         EngineType.AUDIO_IN -> listOf("Attack" to 100, "Decay" to 101, "Sustain" to 102, "Release" to 103)
         EngineType.SOUNDFONT -> listOf("Attack" to 100, "Decay" to 101, "Sustain" to 102, "Release" to 103)
-        else -> emptyList()
+        EngineType.MIDI -> listOf("Attack" to 100, "Decay" to 101, "Sustain" to 102, "Release" to 103)
+        else -> listOf("Attack" to 100, "Decay" to 101, "Sustain" to 102, "Release" to 103)
     }
     return params.mapIndexed { idx, (name, pid) -> 
         StripRouting(stripIndex = idx + 4, parameterName = name, targetType = 1, targetId = pid) 
@@ -150,10 +152,10 @@ fun sanitizeGrooveboxState(state: GrooveboxState): GrooveboxState {
         val subKnobLabels = listOf("Amp Atk", "Amp Rel", "Filt Atk", "Filt Rel")
         val isKnobLeak = type != EngineType.SUBTRACTIVE && currentKnobs?.all { subKnobLabels.contains(it.parameterName) } == true
 
-        if (currentStrips.isNullOrEmpty() || (currentStrips.size >= 4 && isStripLeak)) {
+        if (currentStrips.isNullOrEmpty() || currentStrips.size < 4 || (currentStrips.size >= 4 && isStripLeak)) {
             stripAssignments[type] = getDefaultStripAssignments(type)
         }
-        if (currentKnobs.isNullOrEmpty() || (currentKnobs.size >= 4 && isKnobLeak)) {
+        if (currentKnobs.isNullOrEmpty() || currentKnobs.size < 4 || (currentKnobs.size >= 4 && isKnobLeak)) {
             knobAssignments[type] = getDefaultKnobAssignments(type)
         }
     }
@@ -169,7 +171,7 @@ fun sanitizeGrooveboxState(state: GrooveboxState): GrooveboxState {
     val subLabels = listOf("Cutoff", "Resonance", "Filt Env Int", "Detune")
     val isTopStripLeak = activeEngine != EngineType.SUBTRACTIVE && currentTopStrips.size >= 4 && 
                          currentTopStrips.take(4).all { subLabels.contains(it.parameterName) }
-    val isTopStripEmpty = currentTopStrips.all { it.parameterName.isNullOrEmpty() }
+    val isTopStripEmpty = currentTopStrips.size < 4 || currentTopStrips.all { it.parameterName.isNullOrEmpty() }
     
     val finalTopStrips = if (isTopStripLeak || isTopStripEmpty) {
         stripAssignments[activeEngine] ?: getDefaultStripAssignments(activeEngine)
@@ -181,7 +183,7 @@ fun sanitizeGrooveboxState(state: GrooveboxState): GrooveboxState {
     val subKnobLabels = listOf("Amp Atk", "Amp Rel", "Filt Atk", "Filt Rel")
     val isTopKnobLeak = activeEngine != EngineType.SUBTRACTIVE && currentTopKnobs.size >= 4 && 
                         currentTopKnobs.take(4).all { subKnobLabels.contains(it.parameterName) }
-    val isTopKnobEmpty = currentTopKnobs.all { it.parameterName.isNullOrEmpty() }
+    val isTopKnobEmpty = currentTopKnobs.size < 4 || currentTopKnobs.all { it.parameterName.isNullOrEmpty() }
 
     val finalTopKnobs = if (isTopKnobLeak || isTopKnobEmpty) {
         knobAssignments[activeEngine] ?: getDefaultKnobAssignments(activeEngine)

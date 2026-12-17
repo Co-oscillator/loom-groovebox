@@ -1254,16 +1254,24 @@ fun TouchStripsPanel(state: GrooveboxState, onStateChange: (GrooveboxState) -> U
             .padding(vertical = if (isWideScreen) 12.dp else 16.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if (isWideScreen) 4.dp else 12.dp)
     ) {
-        // Touch Strips Area (Side-by-side)
+        // Touch Strips Area (Side-by-side). Always show four strips, even before
+        // assignments finish restoring or on an engine without saved routings.
+        val stripRoutings = remember(state.stripRoutings) {
+            if (state.stripRoutings.size >= 4) state.stripRoutings
+            else List(4) { i ->
+                state.stripRoutings.getOrNull(i)
+                    ?: StripRouting(stripIndex = i, targetType = 0, targetId = -1, parameterName = "None")
+            }
+        }
         Row(
             modifier = Modifier
                 .weight(1.0f)
                 .fillMaxHeight(),
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
-            state.stripRoutings.forEachIndexed { i, routing ->
+            stripRoutings.forEachIndexed { i, routing ->
                 if (i > 0) Spacer(modifier = Modifier.width(5.dp)) // 5dp space between ALL strips
-                val stripValue = state.stripValues[i]
+                val stripValue = state.stripValues.getOrElse(i) { 0.5f }
                 val isSelectedInLearn = state.midiLearnActive && state.midiLearnStep == 2 && state.midiLearnSelectedStrip == i
                 val isLearnWait = state.midiLearnActive && state.midiLearnStep == 1
                 

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +52,58 @@ import kotlin.math.roundToInt
  * A global 2D MIDI CC pad for the FM-1 integration (feature 1).
  *
  * X/Y are sent on channel 1 to every enabled MIDI output. The reserved
- * contract CCs are 20/21; 74/71 are the FM-1's fixed cutoff/resonance CCs and
- * are useful for a quick emulator test without setting up MIDI-learn.
+ * contract CCs are 20/21 (usable with FM-1 MIDI-learn); the fixed FM-1 map
+ * provides 74/71 for the current engine's cutoff/resonance and 76/77 for the
+ * master output filter/resonance. Choose an X and Y target from the pickers.
  */
+private data class Fm1XyTarget(val label: String, val cc: Int)
+
+private val FM1_XY_TARGETS = listOf(
+    Fm1XyTarget("Engine Cutoff (74)", 74),
+    Fm1XyTarget("Engine Resonance (71)", 71),
+    Fm1XyTarget("Master Filter (76)", 76),
+    Fm1XyTarget("Master Resonance (77)", 77),
+    Fm1XyTarget("Contract X (20)", 20),
+    Fm1XyTarget("Contract Y (21)", 21),
+)
+
+private fun fm1TargetLabel(cc: Int): String =
+    FM1_XY_TARGETS.firstOrNull { it.cc == cc }?.label ?: "CC $cc"
+
+@Composable
+private fun Fm1TargetPicker(axis: String, cc: Int, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text("$axis: ${fm1TargetLabel(cc)}", fontSize = 10.sp)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            FM1_XY_TARGETS.forEach { t ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            t.label,
+                            fontSize = 12.sp,
+                            color = if (t.cc == cc) Color(0xFF00E5FF) else Color.White
+                        )
+                    },
+                    onClick = {
+                        onSelect(t.cc)
+                        open = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Fm1TargetRow(xCc: Int, yCc: Int, onX: (Int) -> Unit, onY: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Fm1TargetPicker("X", xCc, onX)
+        Fm1TargetPicker("Y", yCc, onY)
+    }
+}
 @Composable
 fun MidiXyPadSection(midiManager: MidiManager) {
     var xCc by remember { mutableStateOf(20) }
@@ -119,17 +170,21 @@ fun MidiXyPadSection(midiManager: MidiManager) {
                     color = Color.Gray
                 )
                 Text(
-                    "Desktop test: enable IAC as an output and open the emulator. " +
-                        "74/71 are the FM-1's fixed cutoff/resonance CCs; 20/21 are the integration contract.",
+                    "Selectable FM-1 targets: 74/71 engine cutoff/resonance, 76/77 master filter/resonance, " +
+                        "20/21 integration contract (CC20/21 for FM-1 MIDI-learn).",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.Gray
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Fm1TargetRow(xCc, yCc, { xCc = it }, { yCc = it })
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { xCc = 20; yCc = 21 }) {
-                        Text("20 / 21 (contract)", fontSize = 10.sp)
+                        Text("20/21", fontSize = 10.sp)
                     }
                     TextButton(onClick = { xCc = 74; yCc = 71 }) {
-                        Text("74 / 71 (emulator test)", fontSize = 10.sp)
+                        Text("74/71", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = { xCc = 76; yCc = 77 }) {
+                        Text("76/77", fontSize = 10.sp)
                     }
                 }
             }
@@ -195,12 +250,21 @@ fun MidiXyPadSection(midiManager: MidiManager) {
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.Gray
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Targets: 74/71 engine cutoff/resonance, 76/77 master filter/resonance, 20/21 FM-1 MIDI-learn contract.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
+                        Fm1TargetRow(xCc, yCc, { xCc = it }, { yCc = it })
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { xCc = 20; yCc = 21 }) {
-                                Text("20 / 21 (contract)", fontSize = 10.sp)
+                                Text("20/21", fontSize = 10.sp)
                             }
                             TextButton(onClick = { xCc = 74; yCc = 71 }) {
-                                Text("74 / 71 (emulator test)", fontSize = 10.sp)
+                                Text("74/71", fontSize = 10.sp)
+                            }
+                            TextButton(onClick = { xCc = 76; yCc = 77 }) {
+                                Text("76/77", fontSize = 10.sp)
                             }
                         }
                     }

@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace 'com.groovebox'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         def versionPropsFile = file('../version.properties')
@@ -14,7 +14,7 @@ android {
 
         applicationId "com.groovebox"
         minSdk 26
-        targetSdk 35
+        targetSdk 36
         versionCode versionProps['VERSION_CODE'].toInteger()
         versionName versionProps['VERSION_NAME']
 

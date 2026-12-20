@@ -94,7 +94,8 @@ fun ParametersScreen(
 ) {
     val controller = viewModel.controlSurface
     val fm1Visible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
-    val engineKey = viewModel.state.tracks.getOrNull(trackIndex)?.engineType?.name ?: "NONE"
+    val track = viewModel.state.tracks.getOrNull(trackIndex)
+    val engineKey = track?.engineType?.name ?: "NONE"
     if (!fm1Visible) {
         ParametersScreenContent(viewModel, trackIndex, nativeLib, onRecordingSourceChange)
         return
@@ -107,6 +108,11 @@ fun ParametersScreen(
         snapshotFlow { builder.snapshot() }.collect {
             controller.publish(ControlSurfaceScreen.PARAM, it)
         }
+    }
+    val isDrumTrack = track?.engineType == EngineType.FM_DRUM || track?.engineType == EngineType.ANALOG_DRUM
+    val selectedVoice = track?.selectedFmDrumInstrument ?: 0
+    LaunchedEffect(controller, builder, isDrumTrack, selectedVoice) {
+        if (isDrumTrack) controller.selectVoiceBank(selectedVoice, tab = 1)
     }
     CompositionLocalProvider(
         LocalControlSurfaceController provides controller,

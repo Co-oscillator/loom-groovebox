@@ -12,23 +12,69 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 /** Which app screen the FM-1 surface is currently driving. */
-enum class ControlSurfaceScreen { PARAM, FX }
+enum class ControlSurfaceScreen { PARAM, SEQ, FX, LFO }
 
 /** How a mapped control is applied to Loom. */
 enum class ControlSurfaceScope { TRACK, GLOBAL }
+
+/** Synthetic control IDs used by the Seq and LFO screens (not native track params). */
+object ControlSurfaceIds {
+    const val LFO_BASE = 2300
+    const val LFO_STRIDE = 10
+    const val LFO_RATE = 0
+    const val LFO_DEPTH = 1
+    const val LFO_SHAPE = 2
+    const val LFO_SYNC = 3
+    const val SEQ_LENGTH = 2400
+    const val SEQ_TRANSPOSE = 2401
+    const val SEQ_HUMANIZE = 2402
+    const val SEQ_PROBABILITY = 2403
+    const val SEQ_LENGTH_MIN = 4
+    const val SEQ_LENGTH_MAX = 64
+    const val SEQ_TRANSPOSE_LIMIT = 24
+    const val RAW_KEY_NOTE_BASE = 96
+    const val RAW_KEY_CHANNEL = 15
+    const val RAW_KEY_COUNT = 27
+
+    fun lfo(index: Int, slot: Int): Int = LFO_BASE + index * LFO_STRIDE + slot
+    fun lfoSync(index: Int): Int = lfo(index, LFO_SYNC)
+    fun isLfoParameter(id: Int): Boolean =
+        id in LFO_BASE..(LFO_BASE + 5 * LFO_STRIDE + LFO_SYNC) &&
+            (id - LFO_BASE) % LFO_STRIDE in 0..LFO_SYNC
+    fun lfoIndex(id: Int): Int = (id - LFO_BASE) / LFO_STRIDE
+    fun lfoSlot(id: Int): Int = (id - LFO_BASE) % LFO_STRIDE
+    fun isSeqParameter(id: Int): Boolean = id in SEQ_LENGTH..SEQ_PROBABILITY
+}
+
+/** Physical key layout of the FM-1: key 0..26 = F3..G5. */
+fun fm1KeyIsBlack(keyIndex: Int): Boolean =
+    keyIndex in 0 until ControlSurfaceIds.RAW_KEY_COUNT &&
+        (((0x54A shr ((keyIndex + 5) % 12)) and 1) != 0)
+
+fun fm1KeyPlace(keyIndex: Int): Int {
+    if (keyIndex !in 0 until ControlSurfaceIds.RAW_KEY_COUNT) return -1
+    val black = fm1KeyIsBlack(keyIndex)
+    var n = 0
+    for (i in 0 until keyIndex) if (fm1KeyIsBlack(i) == black) n++
+    return n
+}
 
 data class ControlSurfaceControl(
     val parameterId: Int,
     val label: String,
     val scope: ControlSurfaceScope = ControlSurfaceScope.TRACK,
-    val eligible: Boolean = true
+    val eligible: Boolean = true,
+    /** Explicit slot order within a box; ties keep composition order. */
+    val order: Int = Int.MAX_VALUE
 )
 
 data class ControlSurfaceSection(
     val id: String,
     val title: String,
     val screen: ControlSurfaceScreen,
-    val controls: List<ControlSurfaceControl>
+    val controls: List<ControlSurfaceControl>,
+    /** True for a voice-first drum instrument section (KICK, SNARE, ...). */
+    val voice: Boolean = false
 )
 
 /** Collects one visual box on a Param/FX screen. */
@@ -50,9 +96,13 @@ class ControlSurfaceGroupBuilder(
         controls.removeAll { it.parameterId == control.parameterId }
     }
 
-    fun toSection(screen: ControlSurfaceScreen): ControlSurfaceSection? =
-        if (controls.isEmpty()) null
-        else ControlSurfaceSection(id, title, screen, controls.toList())
+    fun toSection(screen: ControlSurfaceScreen): ControlSurfaceSection? {
+        if (controls.isEmpty()) return null
+        val ordered = controls.withIndex()
+            .sortedWith(compareBy({ it.value.order }, { it.index }))
+            .map { it.value }
+        return ControlSurfaceSection(id, title, screen, ordered, voice)
+    }
 }
 
 /** Collects the visual boxes in composition order for one screen. */
@@ -136,8 +186,30 @@ class ControlSurfaceController {
     /** Called on button CC press/release (index 0..10, down). */
     var onButton: ((Int, Boolean) -> Unit)? = null
 
-    /** Called when the FM-1 SELECT encoder steps tracks (CC 30, value - 64). */
+    /** Called when the FM-1 ALGO encoder steps tracks (CC 30, value - 64). */
     var onTrackStep: ((Int) -> Unit)? = null
+
+    /** Called when the active screen's section bank changes (SELECT/CC 31 or screen arrows). */
+    var onBankChanged: ((ControlSurfaceScreen, Int, ControlSurfaceSection?) -> Unit)? = null
+
+    /** Called when the FM-1 PRESET encoder steps the Seq step bank (CC 32, value - 64). */
+    var onStepBankStep: ((Int) -> Unit)? = null
+
+    /** Called for raw FM-1 physical key edges (poly pressure channel 16, notes 96..122). */
+    var onRawKey: ((keyIndex: Int, down: Boolean) -> Unit)? = null
+
+    /** Last MIDI source that sent a reserved control-surface message. */
+    @Volatile
+    private var surfaceSourceDeviceId: String? = null
+
+    fun noteSurfaceSource(sourceDeviceId: String?) {
+        if (!sourceDeviceId.isNullOrBlank()) surfaceSourceDeviceId = sourceDeviceId
+    }
+
+    fun isSurfaceSource(sourceDeviceId: String?): Boolean =
+        sourceDeviceId != null && sourceDeviceId == surfaceSourceDeviceId
+
+    fun surfaceSource(): String? = surfaceSourceDeviceId
 
     private val buttonsDown = mutableSetOf<Int>()
 
@@ -152,13 +224,17 @@ class ControlSurfaceController {
     fun noteTab(tab: Int) {
         when (tab) {
             1 -> lastScreen = ControlSurfaceScreen.PARAM
+            2 -> lastScreen = ControlSurfaceScreen.SEQ
             3 -> lastScreen = ControlSurfaceScreen.FX
+            4 -> lastScreen = ControlSurfaceScreen.LFO
         }
     }
 
     fun screenForTab(tab: Int): ControlSurfaceScreen = when (tab) {
         1 -> ControlSurfaceScreen.PARAM
+        2 -> ControlSurfaceScreen.SEQ
         3 -> ControlSurfaceScreen.FX
+        4 -> ControlSurfaceScreen.LFO
         else -> lastScreen
     }
 
@@ -231,44 +307,79 @@ class ControlSurfaceController {
     /**
      * Fast predicate safe to call on any MIDI thread without reading Compose state.
      */
+    fun isRawKeyEvent(data: ByteArray): Boolean {
+        if (data.size < 3) return false
+        val status = data[0].toInt() and 0xFF
+        if (status != (0xA0 or ControlSurfaceIds.RAW_KEY_CHANNEL)) return false
+        val note = data[1].toInt() and 0x7F
+        return note in ControlSurfaceIds.RAW_KEY_NOTE_BASE..(ControlSurfaceIds.RAW_KEY_NOTE_BASE + ControlSurfaceIds.RAW_KEY_COUNT - 1)
+    }
+
     fun isControlSurfaceMidi(data: ByteArray): Boolean {
         if (data.size < 3) return false
         val status = data[0].toInt() and 0xFF
-        if ((status and 0xF0) != 0xB0) return false
-        val cc = data[1].toInt() and 0x7F
-        return cc in 22..30 || cc in 102..112
+        if ((status and 0xF0) == 0xB0) {
+            val cc = data[1].toInt() and 0x7F
+            return cc in 22..32 || cc in 102..112
+        }
+        return isRawKeyEvent(data)
     }
 
     /**
-     * Returns true when this message was an FM-1 surface CC and should not go
-     * through the normal MIDI learn / CC routing.
+     * Returns true when this message was an FM-1 surface message (reserved CC
+     * or a raw physical-key event) and should not go through the normal MIDI
+     * learn / CC / note routing.
      */
-    fun handleMidi(data: ByteArray, tab: Int): Boolean {
+    fun handleMidi(data: ByteArray, tab: Int, sourceDeviceId: String? = null): Boolean {
         if (data.size < 3) return false
         val status = data[0].toInt() and 0xFF
+        if (isRawKeyEvent(data)) {
+            noteSurfaceSource(sourceDeviceId)
+            val keyIndex = (data[1].toInt() and 0x7F) - ControlSurfaceIds.RAW_KEY_NOTE_BASE
+            val down = (data[2].toInt() and 0x7F) > 0
+            onRawKey?.invoke(keyIndex, down)
+            return true
+        }
         if (status and 0xF0 != 0xB0) return false
         val cc = data[1].toInt() and 0x7F
         val value = data[2].toInt() and 0x7F
-        return handleCC(cc, value, tab)
+        return handleCC(cc, value, tab, sourceDeviceId)
     }
 
-    fun handleCC(cc: Int, value: Int, tab: Int): Boolean {
+    fun handleCC(cc: Int, value: Int, tab: Int, sourceDeviceId: String? = null): Boolean {
         when (cc) {
             in 22..25 -> {
+                noteSurfaceSource(sourceDeviceId)
                 noteTab(tab)
                 knob(cc - 22, value, shiftHeld = false)
                 return true
             }
             in 26..29 -> {
+                noteSurfaceSource(sourceDeviceId)
                 noteTab(tab)
                 knob(cc - 26 + 4, value, shiftHeld = true)
                 return true
             }
             30 -> {
+                noteSurfaceSource(sourceDeviceId)
                 onTrackStep?.invoke(value - 64)
                 return true
             }
+            31 -> {
+                noteSurfaceSource(sourceDeviceId)
+                noteTab(tab)
+                val delta = value - 64
+                if (delta != 0) stepBank(delta, tab)
+                return true
+            }
+            32 -> {
+                noteSurfaceSource(sourceDeviceId)
+                val delta = value - 64
+                if (delta != 0) onStepBankStep?.invoke(delta)
+                return true
+            }
             in 102..112 -> {
+                noteSurfaceSource(sourceDeviceId)
                 val index = cc - 102
                 val isDown = value > 0
                 val wasDown = buttonsDown.contains(index)
@@ -301,11 +412,30 @@ class ControlSurfaceController {
     fun stepBank(delta: Int, tab: Int) {
         val screen = screenForTab(tab)
         val list = sections[screen].orEmpty()
-        if (list.isEmpty()) return
+        if (list.isEmpty() || delta == 0) return
         lastScreen = screen
-        val next = (activeIndex(screen) + delta).mod(list.size)
+        val current = activeIndex(screen)
+        val next = (current + delta).mod(list.size)
         activeIndices = activeIndices + (screen to next)
+        if (next != current) onBankChanged?.invoke(screen, next, list[next])
     }
+
+    /** Select one of the voice-first drum banks (KICK = 0, SNARE = 1, ...) on a screen. */
+    fun selectVoiceBank(voiceIndex: Int, tab: Int = 1): Boolean {
+        val screen = screenForTab(tab)
+        val list = sections[screen].orEmpty()
+        val voices = list.filter { it.voice }
+        val target = voices.getOrNull(voiceIndex) ?: return false
+        val idx = list.indexOfFirst { it.id == target.id }
+        if (idx < 0) return false
+        val changed = activeIndex(screen) != idx
+        if (changed) activeIndices = activeIndices + (screen to idx)
+        if (changed) onBankChanged?.invoke(screen, idx, list[idx])
+        return true
+    }
+
+    fun voiceBankCount(tab: Int = 1): Int =
+        sections[screenForTab(tab)].orEmpty().count { it.voice }
 
     private fun overrideKey(section: ControlSurfaceSection, slot: Int): String =
         "${section.id}:$slot"
@@ -336,4 +466,30 @@ fun ControlSurfaceGroup(title: String, voice: Boolean = false, content: @Composa
         screen.addGroup(group)
         onDispose { screen.removeGroup(group) }
     }
+}
+
+/**
+ * Registers one non-Knob control (e.g. an LFO sync toggle) in the current
+ * control-surface group and returns its slot index (null when not mapped).
+ */
+@Composable
+fun ControlSurfaceTarget(
+    parameterId: Int,
+    label: String,
+    scope: ControlSurfaceScope = ControlSurfaceScope.TRACK,
+    eligible: Boolean = true,
+    order: Int = Int.MAX_VALUE,
+    content: @Composable (slot: Int?) -> Unit
+) {
+    val controller = LocalControlSurfaceController.current
+    val screen = LocalControlSurfaceScreen.current
+    val group = LocalControlSurfaceGroup.current
+    DisposableEffect(group, parameterId, label, scope, eligible, order) {
+        val control = ControlSurfaceControl(parameterId, label, scope, eligible, order)
+        group?.register(control)
+        onDispose { group?.unregister(control) }
+    }
+    val slot = if (controller != null && screen != null && eligible && parameterId >= 0)
+        controller.slotForParameter(screen.screen, parameterId) else null
+    content(slot)
 }

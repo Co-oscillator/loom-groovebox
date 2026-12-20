@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.groovebox.controlsurface.ControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceController
 
 /**
  * Slim bank selector pinned to the top of the Param/FX screens.
@@ -124,4 +125,27 @@ fun ControlSurfaceBankBar(
             .height(1.dp)
             .background(Color(0xFF1D515A))
     )
+}
+
+/** Small K1..K4 / K1S..K4S badge drawn on a mapped non-Knob control. */
+@Composable
+fun ControlSurfaceSlotBadge(slot: Int?, modifier: Modifier = Modifier) {
+    if (slot == null) return
+    val controller = LocalControlSurfaceController.current
+    val label = controller?.slotLabel(slot) ?: return
+    Box(
+        modifier = modifier
+            .background(
+                if (slot >= 4) Color(0xFFB388FF) else Color(0xFF00E5FF),
+                RoundedCornerShape(3.dp)
+            )
+            .padding(horizontal = 3.dp, vertical = 1.dp)
+    ) {
+        Text(
+            label,
+            color = Color.Black,
+            fontSize = 7.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
 }

@@ -161,7 +161,7 @@ fun ControlSurfaceDrawer(
 
                         if (section == null) {
                             Text(
-                                "Open PARAM or FX once so Loom can register this engine's UI boxes. In the FM-1 emulator, set MIDI Out to IAC and tick Control surface.",
+                                "Open PARAM, SEQ, FX or PATCH once so Loom can register this screen's controls. In the FM-1 emulator, set MIDI Out to IAC and tick Control surface.",
                                 color = Color.Gray,
                                 fontSize = 9.sp
                             )
@@ -270,7 +270,7 @@ fun ControlSurfaceDrawer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                "KNOBS CC 22–25 · SCL 26–29 · BANK 30",
+                                "K1–K4 22–25 · SCL 26–29 · ALGO 30 · SELECT 31 · PRESETS 32",
                                 color = Color(0xFF6F747C),
                                 fontSize = 7.sp
                             )

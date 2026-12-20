@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Popup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.collect
 import androidx.compose.foundation.gestures.awaitFirstDown
 
 import com.groovebox.GrooveboxState
@@ -48,6 +49,13 @@ import com.groovebox.ui.LocalPlatformInfo
 import com.groovebox.persistence.PersistenceManager
 import java.io.File
 import com.groovebox.ui.theme.getEngineColor
+import com.groovebox.controlsurface.ControlSurfaceGroup
+import com.groovebox.controlsurface.ControlSurfaceIds
+import com.groovebox.controlsurface.ControlSurfaceScreen
+import com.groovebox.controlsurface.ControlSurfaceScreenBuilder
+import com.groovebox.controlsurface.ControlSurfaceTarget
+import com.groovebox.controlsurface.LocalControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceScreen
 
 private fun syncTrackToEngine(
     selectedTrackIndex: Int,
@@ -93,9 +101,39 @@ private fun syncTrackToEngine(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: NativeLib, empledManager: EmpledManager? = null) {
+    val fm1Visible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
+    if (!fm1Visible) {
+        SequencerViewContent(viewModel, nativeLib, empledManager)
+        return
+    }
+    val controller = viewModel.controlSurface
+    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.SEQ, scopeKey = "SEQ") }
+    LaunchedEffect(controller, builder) {
+        controller.noteTab(2)
+        snapshotFlow { builder.snapshot() }.collect {
+            controller.publish(ControlSurfaceScreen.SEQ, it)
+        }
+    }
+    CompositionLocalProvider(
+        LocalControlSurfaceController provides controller,
+        LocalControlSurfaceScreen provides builder
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ControlSurfaceBankBar(controller, tab = 2)
+            Box(modifier = Modifier.weight(1f)) {
+                ControlSurfaceGroup("SEQ") {
+                    SequencerViewContent(viewModel, nativeLib, empledManager)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SequencerViewContent(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: NativeLib, empledManager: EmpledManager? = null) {
 
     val state = viewModel.state
     val onStateChange = viewModel::onStateChange
@@ -470,6 +508,9 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                              onStateChange = latestOnStateChange,
                              nativeLib = nativeLib,
                              knobSize = 32.dp,
+                             fullLabel = "HUMAN",
+                             controlSurfaceId = ControlSurfaceIds.SEQ_HUMANIZE,
+                             controlSurfaceOrder = 2,
                              onValueChangeOverride = {
                                  val newTracks = latestState.tracks.toMutableList()
                                  newTracks[selectedTrackIndex] = track.copy(humanize = it)
@@ -884,6 +925,9 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                                 showValue = false,
                                 overrideValue = probValue,
                                 overrideColor = engineColor,
+                                fullLabel = "PROBABILITY",
+                                controlSurfaceId = ControlSurfaceIds.SEQ_PROBABILITY,
+                                controlSurfaceOrder = 3,
                                 onValueChangeOverride = { v ->
                                     val newTracks = latestState.tracks.toMutableList()
                                     newTracks[selectedTrackIndex] = track.copy(sequenceProbability = v)
@@ -975,6 +1019,9 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                                 onStateChange = latestOnStateChange,
                                 nativeLib = nativeLib,
                                 knobSize = 36.dp,
+                                fullLabel = "LENGTH",
+                                controlSurfaceId = ControlSurfaceIds.SEQ_LENGTH,
+                                controlSurfaceOrder = 0,
                                 onValueChangeOverride = { v ->
                                     val newLen = (v * 60 + 4).toInt().coerceIn(4, 64)
                                     if (newLen != track.patternLength) {
@@ -990,6 +1037,11 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                         }
 
                         // Transpose UI
+                        ControlSurfaceTarget(
+                            parameterId = ControlSurfaceIds.SEQ_TRANSPOSE,
+                            label = "TRANSPOSE",
+                            order = 1
+                        ) { csSlot ->
                         Column(
                             modifier = Modifier
                                 .background(
@@ -1006,7 +1058,13 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             val engineColor = getEngineColor(track.engineType)
-                            Text("TRANSPOSE", style = MaterialTheme.typography.labelSmall, color = if (track.transpose != 0) engineColor else Color.Gray, fontSize = 9.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("TRANSPOSE", style = MaterialTheme.typography.labelSmall, color = if (track.transpose != 0) engineColor else Color.Gray, fontSize = 9.sp)
+                                ControlSurfaceSlotBadge(csSlot)
+                            }
                             val st = track.transpose
                         val sign = if (st > 0) "+" else ""
                         Text("$sign$st", style = MaterialTheme.typography.titleMedium, color = if (st != 0) Color.White else engineColor, fontWeight = FontWeight.Bold)
@@ -1014,7 +1072,10 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Button(
                                 onClick = {
-                                    val newVal = (track.transpose - 12).coerceIn(-36, 36)
+                                    val newVal = (track.transpose - 12).coerceIn(
+                                        -ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT,
+                                        ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT
+                                    )
                                     val newTracks = latestState.tracks.toMutableList()
                                     newTracks[selectedTrackIndex] = track.copy(transpose = newVal)
                                     latestOnStateChange(latestState.copy(tracks = newTracks))
@@ -1026,7 +1087,10 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                             ) { Text("-12", fontSize = 9.sp) }
                             Button(
                                 onClick = {
-                                    val newVal = (track.transpose + 12).coerceIn(-36, 36)
+                                    val newVal = (track.transpose + 12).coerceIn(
+                                        -ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT,
+                                        ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT
+                                    )
                                     val newTracks = latestState.tracks.toMutableList()
                                     newTracks[selectedTrackIndex] = track.copy(transpose = newVal)
                                     latestOnStateChange(latestState.copy(tracks = newTracks))
@@ -1040,7 +1104,10 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Button(
                                 onClick = {
-                                    val newVal = (track.transpose - 1).coerceIn(-36, 36)
+                                    val newVal = (track.transpose - 1).coerceIn(
+                                        -ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT,
+                                        ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT
+                                    )
                                     val newTracks = latestState.tracks.toMutableList()
                                     newTracks[selectedTrackIndex] = track.copy(transpose = newVal)
                                     latestOnStateChange(latestState.copy(tracks = newTracks))
@@ -1052,7 +1119,10 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                             ) { Text("-1", fontSize = 10.sp) }
                             Button(
                                 onClick = {
-                                    val newVal = (track.transpose + 1).coerceIn(-36, 36)
+                                    val newVal = (track.transpose + 1).coerceIn(
+                                        -ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT,
+                                        ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT
+                                    )
                                     val newTracks = latestState.tracks.toMutableList()
                                     newTracks[selectedTrackIndex] = track.copy(transpose = newVal)
                                     latestOnStateChange(latestState.copy(tracks = newTracks))
@@ -1063,7 +1133,8 @@ fun SequencerView(viewModel: com.groovebox.GrooveboxViewModel, nativeLib: Native
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)
                             ) { Text("+1", fontSize = 10.sp) }
                         }
-                    } // Close Transpose UI
+                        } // Close Transpose Column
+                        } // Close ControlSurfaceTarget (Transpose UI)
                     } // Close Left Side Controls
 
                     if (showChainSelect) {

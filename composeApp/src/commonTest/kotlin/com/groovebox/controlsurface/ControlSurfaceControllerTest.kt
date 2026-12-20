@@ -6,12 +6,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ControlSurfaceControllerTest {
-    private fun section(id: String, title: String, ids: List<Int>): ControlSurfaceSection =
+    private fun section(
+        id: String,
+        title: String,
+        ids: List<Int>,
+        screen: ControlSurfaceScreen = ControlSurfaceScreen.PARAM,
+        voice: Boolean = false
+    ): ControlSurfaceSection =
         ControlSurfaceSection(
             id = id,
             title = title,
-            screen = ControlSurfaceScreen.PARAM,
-            controls = ids.map { ControlSurfaceControl(it, "P$it") }
+            screen = screen,
+            controls = ids.map { ControlSurfaceControl(it, "P$it") },
+            voice = voice
         )
 
     @Test
@@ -37,7 +44,7 @@ class ControlSurfaceControllerTest {
     }
 
     @Test
-    fun selectEncoderStepsTracksRelativeToCentre() {
+    fun algoCcStepsTracksRelativeToCentre() {
         val controller = ControlSurfaceController()
         val steps = mutableListOf<Int>()
         controller.onTrackStep = { steps += it }
@@ -47,6 +54,74 @@ class ControlSurfaceControllerTest {
         assertTrue(controller.handleCC(30, 68, tab = 1))
         assertTrue(controller.handleCC(30, 64, tab = 1))
         assertEquals(listOf(1, -1, 4, 0), steps)
+    }
+
+    @Test
+    fun selectCcStepsTheActiveBankAndNotifies() {
+        val controller = ControlSurfaceController()
+        val changes = mutableListOf<Pair<ControlSurfaceScreen, String?>>()
+        controller.onBankChanged = { screen, _, section -> changes += screen to section?.title }
+        controller.publish(
+            ControlSurfaceScreen.PARAM,
+            listOf(
+                section("s1", "FILTER", listOf(1, 2, 3, 4)),
+                section("s2", "OSC 1", listOf(10, 11, 12, 13))
+            )
+        )
+
+        assertTrue(controller.handleCC(31, 65, tab = 1))
+        assertEquals(1, controller.activeIndex(ControlSurfaceScreen.PARAM))
+        assertEquals("OSC 1", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        assertTrue(controller.handleCC(31, 63, tab = 1))
+        assertEquals("FILTER", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        assertTrue(controller.handleCC(31, 64, tab = 1))
+        assertEquals<List<Pair<ControlSurfaceScreen, String?>>>(listOf(
+            ControlSurfaceScreen.PARAM to "OSC 1",
+            ControlSurfaceScreen.PARAM to "FILTER"
+        ), changes)
+    }
+
+    @Test
+    fun presetCcStepsTheSeqBankRelativeToCentre() {
+        val controller = ControlSurfaceController()
+        val steps = mutableListOf<Int>()
+        controller.onStepBankStep = { steps += it }
+
+        assertTrue(controller.handleCC(32, 65, tab = 2, sourceDeviceId = "fm1"))
+        assertTrue(controller.handleCC(32, 62, tab = 2))
+        assertTrue(controller.handleCC(32, 64, tab = 2))
+        assertEquals(listOf(1, -2), steps)
+        assertTrue(controller.isSurfaceSource("fm1"))
+        assertTrue(controller.isSurfaceSource(null).not())
+    }
+
+    @Test
+    fun lfoCcStepsBetweenLfoBanksAndTargetsTheirControls() {
+        val controller = ControlSurfaceController()
+        val applied = mutableListOf<Int>()
+        controller.applyValue = { target, _ -> applied += target.parameterId }
+        controller.publish(
+            ControlSurfaceScreen.LFO,
+            (0 until 6).map { index ->
+                section(
+                    id = "lfo$index",
+                    title = "LFO ${index + 1}",
+                    ids = (0..3).map { ControlSurfaceIds.lfo(index, it) },
+                    screen = ControlSurfaceScreen.LFO
+                )
+            }
+        )
+        controller.noteTab(4)
+        assertEquals(ControlSurfaceScreen.LFO, controller.lastScreen)
+        assertEquals(ControlSurfaceIds.lfo(0, 0), controller.targetForSlot(ControlSurfaceScreen.LFO, 0)?.parameterId)
+
+        assertTrue(controller.handleCC(31, 65, tab = 4))
+        assertEquals(1, controller.activeIndex(ControlSurfaceScreen.LFO))
+        assertTrue(controller.handleCC(22, 100, tab = 4))
+        assertEquals(ControlSurfaceIds.lfo(1, ControlSurfaceIds.LFO_RATE), applied.last())
+
+        assertTrue(controller.handleCC(25, 127, tab = 4))
+        assertEquals(ControlSurfaceIds.lfoSync(1), applied.last())
     }
 
     @Test
@@ -91,11 +166,50 @@ class ControlSurfaceControllerTest {
         val controller = ControlSurfaceController()
         assertTrue(controller.handleCC(22, 10, tab = 1))
         assertTrue(controller.handleCC(30, 10, tab = 1))
+        assertTrue(controller.handleCC(31, 10, tab = 1))
+        assertTrue(controller.handleCC(32, 10, tab = 1))
         assertTrue(controller.handleCC(102, 127, tab = 1))
         assertTrue(controller.handleCC(112, 127, tab = 1))
         assertFalse(controller.handleCC(113, 127, tab = 1))
         assertFalse(controller.handleCC(114, 127, tab = 1))
         assertFalse(controller.handleCC(74, 10, tab = 1))
+    }
+
+    @Test
+    fun rawKeyEventsMapPhysicalKeysAndAreConsumed() {
+        val controller = ControlSurfaceController()
+        val keys = mutableListOf<Pair<Int, Boolean>>()
+        controller.onRawKey = { key, down -> keys += key to down }
+
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 96, 127)))
+        assertTrue(controller.isRawKeyEvent(byteArrayOf(0xAF.toByte(), 122, 0)))
+        assertFalse(controller.isRawKeyEvent(byteArrayOf(0xAF.toByte(), 95, 127)))
+        assertFalse(controller.isRawKeyEvent(byteArrayOf(0xAF.toByte(), 123, 127)))
+        assertFalse(controller.isRawKeyEvent(byteArrayOf(0xAE.toByte(), 96, 127)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 95, 127)))
+
+        assertTrue(controller.handleMidi(byteArrayOf(0xAF.toByte(), 96, 127), tab = 2, sourceDeviceId = "fm1"))
+        assertTrue(controller.handleMidi(byteArrayOf(0xAF.toByte(), 122, 0), tab = 2, sourceDeviceId = "fm1"))
+        assertTrue(controller.handleMidi(byteArrayOf(0xAF.toByte(), 122, 1), tab = 2, sourceDeviceId = "fm1"))
+        assertFalse(controller.handleMidi(byteArrayOf(0xAF.toByte(), 123, 127), tab = 2, sourceDeviceId = "fm1"))
+        assertFalse(controller.handleMidi(byteArrayOf(0x90.toByte(), 60, 100), tab = 2, sourceDeviceId = "fm1"))
+        assertEquals(listOf(0 to true, 26 to false, 26 to true), keys)
+        assertTrue(controller.isSurfaceSource("fm1"))
+    }
+
+    @Test
+    fun controlSurfaceScreenFollowsAndroidTabs() {
+        val controller = ControlSurfaceController()
+        assertEquals(ControlSurfaceScreen.PARAM, controller.screenForTab(1))
+        assertEquals(ControlSurfaceScreen.SEQ, controller.screenForTab(2))
+        assertEquals(ControlSurfaceScreen.FX, controller.screenForTab(3))
+        assertEquals(ControlSurfaceScreen.LFO, controller.screenForTab(4))
+        controller.noteTab(2)
+        assertEquals(ControlSurfaceScreen.SEQ, controller.lastScreen)
+        controller.noteTab(4)
+        assertEquals(ControlSurfaceScreen.LFO, controller.lastScreen)
+        controller.noteTab(1)
+        assertEquals(ControlSurfaceScreen.PARAM, controller.lastScreen)
     }
 
     @Test
@@ -151,16 +265,97 @@ class ControlSurfaceControllerTest {
     }
 
     @Test
-    fun isControlSurfaceMidiMatchesSurfaceCcsOnly() {
+    fun isControlSurfaceMidiMatchesSurfaceCcsAndRawKeysOnly() {
         val controller = ControlSurfaceController()
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22, 64)))
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB3.toByte(), 30, 127)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 31, 64)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 32, 64)))
         assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 109, 127)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 96, 127)))
+        assertTrue(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 122, 0)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 95, 127)))
+        assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xAF.toByte(), 123, 127)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 113, 127)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 114, 127)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 74, 64)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0x90.toByte(), 22, 100)))
         assertFalse(controller.isControlSurfaceMidi(byteArrayOf(0xB0.toByte(), 22)))
+    }
+
+    @Test
+    fun fm1KeyLayoutMatchesTheFirmwareTables() {
+        val white = (0 until ControlSurfaceIds.RAW_KEY_COUNT).filter { !fm1KeyIsBlack(it) }
+        val black = (0 until ControlSurfaceIds.RAW_KEY_COUNT).filter { fm1KeyIsBlack(it) }
+        assertEquals(16, white.size)
+        assertEquals(11, black.size)
+        assertEquals((0..15).toList(), white.map { fm1KeyPlace(it) })
+        assertEquals((0..10).toList(), black.map { fm1KeyPlace(it) })
+        assertFalse(fm1KeyIsBlack(0))                     // F3
+        assertTrue(fm1KeyIsBlack(1))                      // F#3
+        assertEquals(0, fm1KeyPlace(0))
+        assertEquals(0, fm1KeyPlace(1))
+        assertFalse(fm1KeyIsBlack(7))                     // C4, fifth white key from F3
+        assertEquals(4, fm1KeyPlace(7))
+        assertTrue(fm1KeyIsBlack(5))                      // A#3, third black key
+        assertEquals(2, fm1KeyPlace(5))
+        assertEquals(-1, fm1KeyPlace(-1))
+        assertEquals(-1, fm1KeyPlace(ControlSurfaceIds.RAW_KEY_COUNT))
+        assertFalse(fm1KeyIsBlack(-1))
+        assertFalse(fm1KeyIsBlack(ControlSurfaceIds.RAW_KEY_COUNT))
+    }
+
+    @Test
+    fun lfoAndSeqSyntheticIdsClassifyCleanly() {
+        assertEquals(2300, ControlSurfaceIds.lfo(0, ControlSurfaceIds.LFO_RATE))
+        assertEquals(2303, ControlSurfaceIds.lfoSync(0))
+        assertEquals(2353, ControlSurfaceIds.lfoSync(5))
+        assertTrue(ControlSurfaceIds.isLfoParameter(2300))
+        assertTrue(ControlSurfaceIds.isLfoParameter(2303))
+        assertTrue(ControlSurfaceIds.isLfoParameter(2353))
+        assertFalse(ControlSurfaceIds.isLfoParameter(2304))
+        assertFalse(ControlSurfaceIds.isLfoParameter(2299))
+        assertFalse(ControlSurfaceIds.isLfoParameter(2360))
+        assertEquals(5, ControlSurfaceIds.lfoIndex(2353))
+        assertEquals(ControlSurfaceIds.LFO_SYNC, ControlSurfaceIds.lfoSlot(2353))
+        assertTrue(ControlSurfaceIds.isSeqParameter(ControlSurfaceIds.SEQ_LENGTH))
+        assertTrue(ControlSurfaceIds.isSeqParameter(ControlSurfaceIds.SEQ_PROBABILITY))
+        assertFalse(ControlSurfaceIds.isSeqParameter(2399))
+        assertFalse(ControlSurfaceIds.isSeqParameter(2404))
+    }
+
+    @Test
+    fun groupOrdersControlsExplicitlyWhenRequested() {
+        val builder = ControlSurfaceScreenBuilder(ControlSurfaceScreen.SEQ, scopeKey = "SEQ")
+        val group = builder.newGroup("SEQ")
+        group.register(ControlSurfaceControl(2402, "HUMAN", order = 2))
+        group.register(ControlSurfaceControl(2403, "PROBABILITY", order = 3))
+        group.register(ControlSurfaceControl(2400, "LENGTH", order = 0))
+        group.register(ControlSurfaceControl(2401, "TRANSPOSE", order = 1))
+        builder.addGroup(group)
+        val section = builder.snapshot().single()
+        assertEquals(listOf(2400, 2401, 2402, 2403), section.controls.map { it.parameterId })
+    }
+
+    @Test
+    fun voiceBanksCanBeSelectedDirectlyAndCounted() {
+        val controller = ControlSurfaceController()
+        val selected = mutableListOf<String?>()
+        controller.onBankChanged = { _, _, section -> selected += section?.title }
+        controller.publish(
+            ControlSurfaceScreen.PARAM,
+            listOf(
+                section("v1", "KICK", listOf(1, 2), voice = true),
+                section("v2", "SNARE", listOf(11, 12), voice = true),
+                section("global", "FILTER", listOf(21, 22))
+            )
+        )
+        assertEquals(2, controller.voiceBankCount(tab = 1))
+        assertTrue(controller.selectVoiceBank(1, tab = 1))
+        assertEquals("SNARE", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
+        assertFalse(controller.selectVoiceBank(2, tab = 1))
+        assertFalse(controller.selectVoiceBank(-1, tab = 1))
+        assertEquals<List<String?>>(listOf("SNARE"), selected)
     }
     @Test
     fun slotLabelsMatchTheAndroidKnobNames() {
@@ -195,5 +390,4 @@ class ControlSurfaceControllerTest {
         controller.stepBank(1, tab = 1)
         assertEquals("OSC 2", controller.activeSection(ControlSurfaceScreen.PARAM)?.title)
     }
-
 }

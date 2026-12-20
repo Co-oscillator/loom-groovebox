@@ -48,12 +48,45 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
     // This ensures that when a Note Off comes, we release the SAME note we triggered,
     // even if the Root/Scale/Bank has changed in the meantime.
     private val trackActiveNotes = Array(8) { mutableMapOf<Int, Int>() }
+    private val trackActiveNoteSource = Array(8) { mutableMapOf<Int, String?>() }
 
     // Notes currently driven by polyphonic aftertouch per voice (track to note).
     private val polyPressureNotes = mutableSetOf<Pair<Int, Int>>()
 
     internal fun activeNoteCount(trackIdx: Int): Int =
         synchronized(noteLock) { trackActiveNotes.getOrNull(trackIdx)?.size ?: 0 }
+
+    /**
+     * Release every routed note that was started by [sourceDeviceId]. Used when the
+     * FM-1 control surface switches into its raw-key mapping (Seq tab / drum track)
+     * so a key held across the switch cannot leave a normal note sounding while its
+     * note-off is being suppressed.
+     */
+    fun releaseNotesFromSource(sourceDeviceId: String?) {
+        if (sourceDeviceId.isNullOrBlank()) return
+        val releases = mutableListOf<Pair<Int, Int>>()
+        synchronized(noteLock) {
+            for (trackIdx in trackActiveNotes.indices) {
+                val sources = trackActiveNoteSource[trackIdx]
+                val iterator = sources.entries.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (entry.value == sourceDeviceId) {
+                        val note = trackActiveNotes[trackIdx].remove(entry.key)
+                        iterator.remove()
+                        if (note != null) releases += trackIdx to note
+                    }
+                }
+            }
+        }
+        for ((trackIdx, note) in releases) {
+            nativeLib.releaseNote(trackIdx, note)
+            val hadPolyPressure = synchronized(noteLock) {
+                polyPressureNotes.remove(trackIdx to note)
+            }
+            if (hadPolyPressure) nativeLib.endVoicePadMod(trackIdx, note)
+        }
+    }
 
     fun setMidiSender(sender: (ByteArray) -> Unit) {
         midiSender = sender
@@ -240,6 +273,7 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                         synchronized(noteLock) {
                             if (trackIdx in trackActiveNotes.indices) {
                                 trackActiveNotes[trackIdx][data1] = triggeredNote
+                                trackActiveNoteSource[trackIdx][data1] = sourceDeviceId
                             }
                         }
                         if (trackIdx == state.selectedTrackIndex) onCommand(MidiCommand.NoteTriggered(triggeredNote, data2))
@@ -249,6 +283,7 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                         synchronized(noteLock) {
                             if (trackIdx in trackActiveNotes.indices) {
                                 activeNote = trackActiveNotes[trackIdx].remove(data1) ?: triggeredNote
+                                trackActiveNoteSource[trackIdx].remove(data1)
                             }
                             hadPolyPressure = polyPressureNotes.remove(trackIdx to activeNote)
                         }
@@ -450,6 +485,7 @@ class MidiRouter(private val nativeLib: NativeLib, private val onCommand: (MidiC
                 synchronized(noteLock) {
                     polyPressureNotes.clear()
                     trackActiveNotes.forEach { it.clear() }
+                    trackActiveNoteSource.forEach { it.clear() }
                 }
             }
 

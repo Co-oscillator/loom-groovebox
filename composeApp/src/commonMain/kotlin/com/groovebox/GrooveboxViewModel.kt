@@ -9,7 +9,13 @@ import com.groovebox.midi.MidiCommand
 import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
 import com.groovebox.controlsurface.ControlSurfaceController
+import com.groovebox.controlsurface.ControlSurfaceIds
+import com.groovebox.controlsurface.ControlSurfaceScreen
+import com.groovebox.controlsurface.ControlSurfaceSection
 import com.groovebox.controlsurface.ControlSurfaceScope
+import com.groovebox.controlsurface.fm1KeyIsBlack
+import com.groovebox.controlsurface.fm1KeyPlace
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 class GrooveboxViewModel(
@@ -49,6 +55,12 @@ class GrooveboxViewModel(
             val value = normalized.coerceIn(0f, 1f)
             val trackIndex = state.selectedTrackIndex
             when {
+                ControlSurfaceIds.isLfoParameter(target.parameterId) -> {
+                    applyLfoControl(target.parameterId, value, target.label)
+                }
+                ControlSurfaceIds.isSeqParameter(target.parameterId) -> {
+                    applySeqControl(target.parameterId, value, target.label)
+                }
                 target.parameterId in 2000..2015 -> {
                     val macroIdx = target.parameterId - 2000
                     if (macroIdx in state.macros.indices) {
@@ -110,15 +122,213 @@ class GrooveboxViewModel(
                 }
             }
         }
+        controlSurface.onBankChanged = { screen, _, section ->
+            if (screen == ControlSurfaceScreen.PARAM && section?.voice == true) {
+                syncSelectedDrumVoiceFromBank(section)
+            }
+        }
+        controlSurface.onStepBankStep = { delta ->
+            if (delta != 0 && state.selectedTab == 2) {
+                val bank = (state.currentSequencerBank + delta).mod(4)
+                state = state.copy(currentSequencerBank = bank, is64StepView = false)
+                setFocusedValue("SEQ BANK: ${bank + 1}")
+            }
+        }
+        controlSurface.onRawKey = { keyIndex, down ->
+            handleSurfaceRawKey(keyIndex, down)
+        }
+    }
+
+    private val surfaceHeldTrack = IntArray(ControlSurfaceIds.RAW_KEY_COUNT) { -1 }
+    private val surfaceHeldNote = IntArray(ControlSurfaceIds.RAW_KEY_COUNT) { -1 }
+
+    private fun applyLfoControl(parameterId: Int, value: Float, label: String) {
+        val index = ControlSurfaceIds.lfoIndex(parameterId)
+        val slot = ControlSurfaceIds.lfoSlot(parameterId)
+        if (index !in state.lfos.indices) return
+        val lfo = state.lfos[index]
+        val updated = when (slot) {
+            ControlSurfaceIds.LFO_RATE -> lfo.copy(rate = value)
+            ControlSurfaceIds.LFO_DEPTH -> lfo.copy(depth = value)
+            ControlSurfaceIds.LFO_SHAPE ->
+                lfo.copy(shape = (value * 4f).toInt().coerceIn(0, 4))
+            ControlSurfaceIds.LFO_SYNC -> lfo.copy(sync = value >= 0.5f)
+            else -> return
+        }
+        state = state.copy(lfos = state.lfos.mapIndexed { i, old -> if (i == index) updated else old })
+        nativeLib.setGenericLfoParam(index, 0, updated.rate)
+        nativeLib.setGenericLfoParam(index, 1, updated.depth)
+        nativeLib.setGenericLfoParam(index, 2, updated.shape.toFloat())
+        nativeLib.setGenericLfoParam(index, 3, if (updated.sync) 1.0f else 0.0f)
+        val display = when (slot) {
+            ControlSurfaceIds.LFO_SYNC -> "LFO ${index + 1} SYNC: ${if (updated.sync) "ON" else "OFF"}"
+            ControlSurfaceIds.LFO_SHAPE -> {
+                val shapeNames = listOf("SIN", "TRI", "SQR", "SAW", "RND")
+                "LFO ${index + 1} SHAPE: ${shapeNames[updated.shape]}"
+            }
+            else -> "LFO ${index + 1} $label: ${(value * 100).toInt()}%"
+        }
+        setFocusedValue(display)
+    }
+
+    private fun applySeqControl(parameterId: Int, value: Float, label: String) {
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        when (parameterId) {
+            ControlSurfaceIds.SEQ_LENGTH -> {
+                val newLen = (value * (ControlSurfaceIds.SEQ_LENGTH_MAX - ControlSurfaceIds.SEQ_LENGTH_MIN) +
+                    ControlSurfaceIds.SEQ_LENGTH_MIN).toInt()
+                    .coerceIn(ControlSurfaceIds.SEQ_LENGTH_MIN, ControlSurfaceIds.SEQ_LENGTH_MAX)
+                if (newLen != track.patternLength) {
+                    state = state.copy(
+                        tracks = state.tracks.mapIndexed { i, t ->
+                            if (i == trackIndex) t.copy(patternLength = newLen) else t
+                        }
+                    )
+                    nativeLib.setSequencerConfig(trackIndex, 1, newLen)
+                }
+                setFocusedValue("LENGTH: $newLen")
+            }
+            ControlSurfaceIds.SEQ_TRANSPOSE -> {
+                val limit = ControlSurfaceIds.SEQ_TRANSPOSE_LIMIT
+                val semis = (value * (limit * 2f) - limit).roundToInt().coerceIn(-limit, limit)
+                if (semis != track.transpose) {
+                    state = state.copy(
+                        tracks = state.tracks.mapIndexed { i, t ->
+                            if (i == trackIndex) t.copy(transpose = semis) else t
+                        }
+                    )
+                    nativeLib.setTrackTranspose(trackIndex, semis)
+                }
+                setFocusedValue("TRANSPOSE: ${if (semis > 0) "+" else ""}$semis")
+            }
+            ControlSurfaceIds.SEQ_HUMANIZE -> {
+                state = state.copy(
+                    tracks = state.tracks.mapIndexed { i, t ->
+                        if (i == trackIndex) t.copy(humanize = value) else t
+                    }
+                )
+                nativeLib.setTrackHumanize(trackIndex, value)
+                setFocusedValue("HUMANIZE: ${(value * 100).toInt()}%")
+            }
+            ControlSurfaceIds.SEQ_PROBABILITY -> {
+                state = state.copy(
+                    tracks = state.tracks.mapIndexed { i, t ->
+                        if (i == trackIndex) t.copy(sequenceProbability = value) else t
+                    }
+                )
+                nativeLib.setTrackProbability(trackIndex, value)
+                setFocusedValue("PROBABILITY: ${(value * 100).toInt()}%")
+            }
+            else -> setFocusedValue("$label: ${(value * 127f).toInt()}")
+        }
+    }
+
+    private fun syncSelectedDrumVoiceFromBank(section: ControlSurfaceSection) {
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        val maxVoices = when (track.engineType) {
+            EngineType.FM_DRUM -> 8
+            EngineType.ANALOG_DRUM -> 6
+            else -> return
+        }
+        val voices = controlSurface.sections[ControlSurfaceScreen.PARAM].orEmpty().filter { it.voice }
+        val voiceIndex = voices.indexOfFirst { it.id == section.id }
+        if (voiceIndex !in 0 until maxVoices) return
+        if (track.selectedFmDrumInstrument != voiceIndex) {
+            nativeLib.setSelectedFmDrumInstrument(trackIndex, voiceIndex)
+            state = state.copy(
+                tracks = state.tracks.mapIndexed { i, t ->
+                    if (i == trackIndex) t.copy(selectedFmDrumInstrument = voiceIndex) else t
+                }
+            )
+        }
+    }
+
+    private fun selectDrumVoiceBank(voiceIndex: Int) {
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        val maxVoices = when (track.engineType) {
+            EngineType.FM_DRUM -> 8
+            EngineType.ANALOG_DRUM -> 6
+            else -> return
+        }
+        if (voiceIndex !in 0 until maxVoices) return
+        if (track.selectedFmDrumInstrument != voiceIndex) {
+            nativeLib.setSelectedFmDrumInstrument(trackIndex, voiceIndex)
+            state = state.copy(
+                tracks = state.tracks.mapIndexed { i, t ->
+                    if (i == trackIndex) t.copy(selectedFmDrumInstrument = voiceIndex) else t
+                }
+            )
+        }
+        controlSurface.selectVoiceBank(voiceIndex, tab = 1)
+    }
+
+    private fun releaseSurfaceHeldKey(keyIndex: Int) {
+        val heldTrack = surfaceHeldTrack[keyIndex]
+        val heldNote = surfaceHeldNote[keyIndex]
+        if (heldTrack >= 0 && heldNote >= 0) {
+            nativeLib.releaseNote(heldTrack, heldNote)
+        }
+        surfaceHeldTrack[keyIndex] = -1
+        surfaceHeldNote[keyIndex] = -1
+    }
+
+    private fun handleSurfaceRawKey(keyIndex: Int, down: Boolean) {
+        if (keyIndex !in 0 until ControlSurfaceIds.RAW_KEY_COUNT) return
+        if (!down) {
+            releaseSurfaceHeldKey(keyIndex)
+            return
+        }
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        val voiceCount = when (track.engineType) {
+            EngineType.FM_DRUM -> 8
+            EngineType.ANALOG_DRUM -> 6
+            else -> 0
+        }
+        if (voiceCount > 0) {
+            val place = fm1KeyPlace(keyIndex)
+            if (place < 0) return
+            if (fm1KeyIsBlack(keyIndex)) {
+                if (place in 0 until voiceCount) selectDrumVoiceBank(place)
+                return
+            }
+            // White keys play the drum voices 1..8, repeated across the 16 white keys.
+            val pad = place % 8
+            if (pad >= voiceCount) return
+            releaseSurfaceHeldKey(keyIndex)
+            val note = 60 + pad
+            surfaceHeldTrack[keyIndex] = trackIndex
+            surfaceHeldNote[keyIndex] = note
+            nativeLib.triggerNote(trackIndex, note, 100)
+            return
+        }
+        if (state.selectedTab == 2 && !fm1KeyIsBlack(keyIndex)) {
+            val place = fm1KeyPlace(keyIndex)
+            if (place !in 0..15) return
+            val bank = state.currentSequencerBank.coerceIn(0, 3)
+            val stepIndex = bank * 16 + place
+            if (stepIndex < track.patternLength) toggleStep(trackIndex, stepIndex)
+        }
     }
 
     private val _state = mutableStateOf(createInitialState())
     @Volatile
     private var stateSnapshot: GrooveboxState = _state.value
+    @Volatile
+    private var surfaceRawMappingActive = false
 
     var state: GrooveboxState
         get() = _state.value
         private set(value) {
+            val nowActive = !MidiConfigStore.current().hideFm1ControlSurfaceUi &&
+                isSurfaceKeyMappingActive(value)
+            if (nowActive && !surfaceRawMappingActive) {
+                midiRouter.releaseNotesFromSource(controlSurface.surfaceSource())
+            }
+            surfaceRawMappingActive = nowActive
             stateSnapshot = value
             _state.value = value
         }
@@ -535,17 +745,43 @@ class GrooveboxViewModel(
         }
     }
 
+    private fun isDrumEngine(type: EngineType): Boolean =
+        type == EngineType.FM_DRUM || type == EngineType.ANALOG_DRUM
+
+    private fun isSurfaceKeyMappingActive(snapshot: GrooveboxState = stateSnapshot): Boolean {
+        val track = snapshot.tracks.getOrNull(snapshot.selectedTrackIndex) ?: return false
+        return snapshot.selectedTab == 2 || isDrumEngine(track.engineType)
+    }
+
+    private fun isNoteMessage(data: ByteArray): Boolean {
+        if (data.isEmpty()) return false
+        val type = (data[0].toInt() and 0xF0)
+        return type == 0x80 || type == 0x90
+    }
+
     fun processMidiMessage(data: ByteArray, sourceDeviceId: String? = null) {
-        // FM-1 control-surface CCs are reserved; they drive the surface rather
-        // than the normal per-track CC/MIDI-learn routing. When the surface UI
-        // is hidden the range is released for other controllers.
-        if (!MidiConfigStore.current().hideFm1ControlSurfaceUi &&
-            controlSurface.isControlSurfaceMidi(data)) {
-            val payload = data.copyOf()
-            scope.launch(Dispatchers.Main.immediate) {
-                controlSurface.handleMidi(payload, state.selectedTab)
+        // FM-1 control-surface CCs and raw key events are reserved; they drive
+        // the surface rather than the normal per-track CC/MIDI-learn routing.
+        // When the surface UI is hidden the range is released for other controllers.
+        if (!MidiConfigStore.current().hideFm1ControlSurfaceUi) {
+            if (controlSurface.isControlSurfaceMidi(data)) {
+                controlSurface.noteSurfaceSource(sourceDeviceId)
+                val tab = stateSnapshot.selectedTab
+                val payload = data.copyOf()
+                scope.launch(Dispatchers.Main.immediate) {
+                    controlSurface.handleMidi(payload, tab, sourceDeviceId)
+                }
+                return
             }
-            return
+            // On the Seq screen and on drum tracks the FM-1 keys drive Loom's
+            // step/voice mapping via raw key events; drop the FM-1's own
+            // track-mapped performance notes from the same source so they do
+            // not double-trigger (or sound while toggling steps).
+            if (controlSurface.isSurfaceSource(sourceDeviceId) &&
+                isSurfaceKeyMappingActive() &&
+                isNoteMessage(data)) {
+                return
+            }
         }
         midiRouter.processMidiMessage(data, stateSnapshot, sourceDeviceId)
     }

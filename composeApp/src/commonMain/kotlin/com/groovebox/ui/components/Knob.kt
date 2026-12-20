@@ -57,7 +57,9 @@ fun Knob(
     detentValue: Float? = null,
     labelFontSize: androidx.compose.ui.unit.TextUnit? = null,
     controlSurfaceScope: ControlSurfaceScope = ControlSurfaceScope.TRACK,
-    controlSurfaceEligible: Boolean = true
+    controlSurfaceEligible: Boolean = true,
+    controlSurfaceId: Int? = null,
+    controlSurfaceOrder: Int = Int.MAX_VALUE
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
@@ -87,18 +89,24 @@ fun Knob(
     val csScreen = LocalControlSurfaceScreen.current
     val csGroup = LocalControlSurfaceGroup.current
     val csLabel = fullLabel ?: label
-    DisposableEffect(csGroup, parameterId, csLabel, controlSurfaceScope, controlSurfaceEligible) {
-        val control = ControlSurfaceControl(
-            parameterId = parameterId,
-            label = csLabel,
-            scope = controlSurfaceScope,
-            eligible = controlSurfaceEligible
-        )
-        csGroup?.register(control)
-        onDispose { csGroup?.unregister(control) }
+    val csId = controlSurfaceId ?: parameterId
+    DisposableEffect(csGroup, csId, csLabel, controlSurfaceScope, controlSurfaceEligible, controlSurfaceOrder) {
+        if (controlSurfaceEligible && csId >= 0) {
+            val control = ControlSurfaceControl(
+                parameterId = csId,
+                label = csLabel,
+                scope = controlSurfaceScope,
+                eligible = controlSurfaceEligible,
+                order = controlSurfaceOrder
+            )
+            csGroup?.register(control)
+            onDispose { csGroup?.unregister(control) }
+        } else {
+            onDispose { }
+        }
     }
-    val csSlot = if (csController != null && csScreen != null) {
-        csController.slotForParameter(csScreen.screen, parameterId)
+    val csSlot = if (csController != null && csScreen != null && csId >= 0) {
+        csController.slotForParameter(csScreen.screen, csId)
     } else null
 
     // Check if this parameter is locked on the current track (any step)
@@ -170,12 +178,13 @@ fun Knob(
                     csController?.learnActive,
                     csController?.pendingSlot,
                     csSlot,
+                    csId,
                     controlSurfaceScope
                 ) {
                     if (csController?.learnActive == true && csGroup != null) {
                         detectTapGestures {
-                            if (parameterId >= 0) {
-                                csController.learnTarget(parameterId, csLabel, controlSurfaceScope)
+                            if (csId >= 0) {
+                                csController.learnTarget(csId, csLabel, controlSurfaceScope)
                             }
                         }
                     } else if (state.macroSourceLearnActive) {

@@ -86,9 +86,9 @@ data class MidiSettings(
     /** Pitch-wheel range in semitones for incoming 0xE0 messages. */
     val pitchBendRange: Int = 2,
     /**
-     * Hide the FM-1 control-surface drawer, Param/FX bank bar and knob badges.
+     * Hide the FM-1 control-surface drawer, screen bank bars and knob badges.
      * While hidden, the reserved FM-1 CC range is not consumed, so another
-     * controller can use CC 22-30 and 102-112 normally.
+     * controller can use CC 22-32 and 102-112 normally.
      */
     val hideFm1ControlSurfaceUi: Boolean = false
 ) : java.io.Serializable {

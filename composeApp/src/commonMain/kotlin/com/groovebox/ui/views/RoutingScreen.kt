@@ -38,12 +38,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import java.lang.Math.cos
 import java.lang.Math.sin
 import com.groovebox.GrooveboxState
 import com.groovebox.NativeLib
 import com.groovebox.LfoState
 import com.groovebox.MacroState
+import com.groovebox.controlsurface.ControlSurfaceGroup
+import com.groovebox.controlsurface.ControlSurfaceIds
+import com.groovebox.controlsurface.ControlSurfaceScreen
+import com.groovebox.controlsurface.ControlSurfaceScreenBuilder
+import com.groovebox.controlsurface.ControlSurfaceTarget
+import com.groovebox.controlsurface.LocalControlSurfaceController
+import com.groovebox.controlsurface.LocalControlSurfaceScreen
 
 @Composable
 fun RoutingScreen(
@@ -51,6 +59,43 @@ fun RoutingScreen(
     onStateChange: (GrooveboxState) -> Unit,
     nativeLib: NativeLib
 ) {
+    val fm1Visible = !com.groovebox.midi.MidiConfigStore.settings.hideFm1ControlSurfaceUi
+    if (!fm1Visible) {
+        RoutingScreenContent(state, onStateChange, nativeLib)
+        return
+    }
+    val controller = LocalControlSurfaceController.current
+    val builder = remember { ControlSurfaceScreenBuilder(ControlSurfaceScreen.LFO, scopeKey = "LFO") }
+    LaunchedEffect(controller, builder) {
+        controller?.noteTab(4)
+        if (controller != null) {
+            snapshotFlow { builder.snapshot() }.collect {
+                controller.publish(ControlSurfaceScreen.LFO, it)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalControlSurfaceScreen provides builder) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (controller != null) {
+                ControlSurfaceBankBar(controller, tab = 4)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                RoutingScreenContent(state, onStateChange, nativeLib)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutingScreenContent(
+    state: GrooveboxState,
+    onStateChange: (GrooveboxState) -> Unit,
+    nativeLib: NativeLib
+) {
+    val controller = LocalControlSurfaceController.current
+    val controlSurfaceActive = LocalControlSurfaceScreen.current != null
+    val selectedLfo = if (controller != null && controlSurfaceActive)
+        controller.activeIndex(ControlSurfaceScreen.LFO) else -1
     val platformInfo = LocalPlatformInfo.current
     val isTablet = platformInfo.isTablet
     val isPhoneLandscape = platformInfo.screenWidthDp > 600 && !isTablet // Simple heuristic for now
@@ -70,43 +115,46 @@ fun RoutingScreen(
                                        else if (macroUser != -1) "Macro ${macroUser + 1}" 
                                        else "None"
 
-                    LfoModule(
-                        index = index,
-                        lfoState = state.lfos[index],
-                        isLearning = state.lfoLearnActive && state.lfoLearnLfoIndex == index,
-                        displayLabelOverride = displayLabel,
-                        onUpdate = { newState ->
-                            val newLfos = state.lfos.toMutableList()
-                            newLfos[index] = newState
-                            onStateChange(state.copy(lfos = newLfos))
-                            
-                            // Native updates
-                            nativeLib.setGenericLfoParam(index, 0, newState.rate)
-                            nativeLib.setGenericLfoParam(index, 1, newState.depth)
-                            nativeLib.setGenericLfoParam(index, 2, newState.shape.toFloat())
-                            nativeLib.setGenericLfoParam(index, 3, if (newState.sync) 1.0f else 0.0f)
-                        },
-                        onToggleLearn = {
-                             if (state.lfoLearnActive && state.lfoLearnLfoIndex == index) {
-                                 onStateChange(state.copy(lfoLearnActive = false, lfoLearnLfoIndex = -1))
-                             } else if (state.lfos[index].targetId != -1) {
-                                 // Clear target (un-assign)
-                                 val oldId = state.lfos[index].targetId
-                                 if (oldId != -1) {
-                                     nativeLib.setRouting(state.selectedTrackIndex, -1, 2 + index, 5, 0.0f, oldId)
+                    ControlSurfaceGroup("LFO ${index + 1}") {
+                        LfoModule(
+                            index = index,
+                            lfoState = state.lfos[index],
+                            isLearning = state.lfoLearnActive && state.lfoLearnLfoIndex == index,
+                            isControlSurfaceSelected = index == selectedLfo,
+                            displayLabelOverride = displayLabel,
+                            onUpdate = { newState ->
+                                val newLfos = state.lfos.toMutableList()
+                                newLfos[index] = newState
+                                onStateChange(state.copy(lfos = newLfos))
+
+                                // Native updates
+                                nativeLib.setGenericLfoParam(index, 0, newState.rate)
+                                nativeLib.setGenericLfoParam(index, 1, newState.depth)
+                                nativeLib.setGenericLfoParam(index, 2, newState.shape.toFloat())
+                                nativeLib.setGenericLfoParam(index, 3, if (newState.sync) 1.0f else 0.0f)
+                            },
+                            onToggleLearn = {
+                                 if (state.lfoLearnActive && state.lfoLearnLfoIndex == index) {
+                                     onStateChange(state.copy(lfoLearnActive = false, lfoLearnLfoIndex = -1))
+                                 } else if (state.lfos[index].targetId != -1) {
+                                     // Clear target (un-assign)
+                                     val oldId = state.lfos[index].targetId
+                                     if (oldId != -1) {
+                                         nativeLib.setRouting(state.selectedTrackIndex, -1, 2 + index, 5, 0.0f, oldId)
+                                     }
+
+                                     val newLfos = state.lfos.toMutableList()
+                                     newLfos[index] = state.lfos[index].copy(targetId = -1, targetLabel = "None", targetType = 0)
+                                     onStateChange(state.copy(lfos = newLfos))
+                                 } else {
+                                     onStateChange(state.copy(lfoLearnActive = true, lfoLearnLfoIndex = index))
                                  }
-                                 
-                                 val newLfos = state.lfos.toMutableList()
-                                 newLfos[index] = state.lfos[index].copy(targetId = -1, targetLabel = "None", targetType = 0)
-                                 onStateChange(state.copy(lfos = newLfos))
-                             } else {
-                                 onStateChange(state.copy(lfoLearnActive = true, lfoLearnLfoIndex = index))
-                             }
-                        },
-                        appState = state,
-                        onStateChange = onStateChange,
-                        nativeLib = nativeLib
-                    )
+                            },
+                            appState = state,
+                            onStateChange = onStateChange,
+                            nativeLib = nativeLib
+                        )
+                    }
                 }
             }
         }
@@ -154,6 +202,7 @@ fun LfoModule(
     index: Int, 
     lfoState: LfoState, 
     isLearning: Boolean,
+    isControlSurfaceSelected: Boolean = false,
     displayLabelOverride: String? = null,
     onUpdate: (LfoState) -> Unit,
     onToggleLearn: () -> Unit,
@@ -161,9 +210,19 @@ fun LfoModule(
     onStateChange: (GrooveboxState) -> Unit,
     nativeLib: NativeLib
 ) {
+    val containerColor = when {
+        isLearning -> Color(0xFF444400)
+        isControlSurfaceSelected -> Color(0xFF102A30)
+        else -> Color(0xFF222222)
+    }
+    val cardBorder = when {
+        isLearning -> BorderStroke(2.dp, Color.Yellow)
+        isControlSurfaceSelected -> BorderStroke(2.dp, Color(0xFF00E5FF))
+        else -> null
+    }
     Card(
-        colors = CardDefaults.cardColors(containerColor = if (isLearning) Color(0xFF444400) else Color(0xFF222222)),
-        border = if (isLearning) BorderStroke(2.dp, Color.Yellow) else null,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = cardBorder,
         modifier = Modifier.fillMaxWidth().fillMaxHeight()
     ) {
         Column(modifier = Modifier.padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -194,7 +253,9 @@ fun LfoModule(
             
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Box(modifier = Modifier.weight(1f)) {
-                    Knob("RATE", lfoState.rate, 2300 + index*10 + 0, appState, onStateChange, nativeLib, 
+                    Knob("RATE", lfoState.rate, ControlSurfaceIds.lfo(index, ControlSurfaceIds.LFO_RATE), appState, onStateChange, nativeLib,
+                        fullLabel = "RATE",
+                        controlSurfaceOrder = 0,
                         onValueChangeOverride = { v -> onUpdate(lfoState.copy(rate = v)) }, 
                         valueFormatter = { v ->
                             if (lfoState.sync) {
@@ -211,13 +272,17 @@ fun LfoModule(
                         knobSize = 32.dp)
                 }
                 Box(modifier = Modifier.weight(1f)) {
-                    Knob("DPTH", lfoState.depth, 2301 + index*10 + 1, appState, onStateChange, nativeLib, 
+                    Knob("DPTH", lfoState.depth, ControlSurfaceIds.lfo(index, ControlSurfaceIds.LFO_DEPTH), appState, onStateChange, nativeLib,
+                        fullLabel = "DEPTH",
+                        controlSurfaceOrder = 1,
                         onValueChangeOverride = { v -> onUpdate(lfoState.copy(depth = v)) }, knobSize = 32.dp)
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
-                    Knob("SHAPE", lfoState.shape / 4.0f, 2302 + index*10 + 2, appState, onStateChange, nativeLib, 
+                    Knob("SHAPE", lfoState.shape / 4.0f, ControlSurfaceIds.lfo(index, ControlSurfaceIds.LFO_SHAPE), appState, onStateChange, nativeLib,
+                        fullLabel = "SHAPE",
+                        controlSurfaceOrder = 2,
                         onValueChangeOverride = { v ->
                             val shapeIdx = (v * 4).toInt().coerceIn(0, 4)
                             onUpdate(lfoState.copy(shape = shapeIdx)) 
@@ -228,42 +293,54 @@ fun LfoModule(
                     )
                 }
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clickable {
-                                onUpdate(lfoState.copy(sync = !lfoState.sync))
-                            }
-                            .padding(4.dp)
-                    ) {
-                        val isChecked = lfoState.sync
-                        val checkedColor = Color.Cyan
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .background(
-                                    if (isChecked) checkedColor.copy(alpha = 0.8f) else Color.DarkGray,
-                                    RoundedCornerShape(4.dp)
+                    ControlSurfaceTarget(
+                        parameterId = ControlSurfaceIds.lfoSync(index),
+                        label = "SYNC",
+                        order = 3
+                    ) { csSlot ->
+                        Box(contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .clickable {
+                                        onUpdate(lfoState.copy(sync = !lfoState.sync))
+                                    }
+                                    .padding(4.dp)
+                            ) {
+                                val isChecked = lfoState.sync
+                                val checkedColor = Color.Cyan
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .background(
+                                            if (isChecked) checkedColor.copy(alpha = 0.8f) else Color.DarkGray,
+                                            RoundedCornerShape(4.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isChecked) checkedColor else Color.Gray,
+                                            RoundedCornerShape(4.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isChecked) {
+                                        Box(modifier = Modifier.size(12.dp).background(Color.Black, RoundedCornerShape(2.dp)))
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "SYNC",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isChecked) checkedColor else Color.Gray,
+                                    fontSize = 8.sp
                                 )
-                                .border(
-                                    1.dp,
-                                    if (isChecked) checkedColor else Color.Gray,
-                                    RoundedCornerShape(4.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isChecked) {
-                                Box(modifier = Modifier.size(12.dp).background(Color.Black, RoundedCornerShape(2.dp)))
                             }
+                            ControlSurfaceSlotBadge(
+                                csSlot,
+                                Modifier.align(Alignment.TopEnd)
+                            )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "SYNC",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isChecked) checkedColor else Color.Gray,
-                            fontSize = 8.sp
-                        )
                     }
                 }
             }

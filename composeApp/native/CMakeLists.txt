@@ -88,5 +88,8 @@ elseif(ANDROID)
     target_compile_definitions(loom-native-core PRIVATE OS_ANDROID)
     target_compile_options(loom-native-core PRIVATE
         -fvisibility=hidden -ffunction-sections -fdata-sections)
-    target_link_options(loom-native-core PRIVATE -Wl,--gc-sections)
+    target_link_options(loom-native-core PRIVATE
+        -Wl,--gc-sections
+        -Wl,-z,max-page-size=16384
+        -Wl,-z,common-page-size=16384)
 endif()

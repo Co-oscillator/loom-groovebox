@@ -162,6 +162,9 @@ class ControlSurfaceController {
         private set
     var lastKnobSlot by mutableStateOf<Int?>(null)
         private set
+    /** Direction of the last knob step: +1 clockwise, -1 counter-clockwise, 0 unchanged. */
+    var lastKnobDirection by mutableStateOf(0)
+        private set
     var lastButton by mutableStateOf<Int?>(null)
         private set
     var arpPopupRequest by mutableStateOf(0)
@@ -399,7 +402,14 @@ class ControlSurfaceController {
 
     private fun knob(slot: Int, value: Int, shiftHeld: Boolean) {
         shift = shiftHeld
-        knobValues = knobValues.toMutableList().also { it[slot] = value.toFloat() }
+        val previous = knobValues.getOrElse(slot) { 64f }
+        val next = value.toFloat()
+        lastKnobDirection = when {
+            next > previous -> 1
+            next < previous -> -1
+            else -> 0
+        }
+        knobValues = knobValues.toMutableList().also { it[slot] = next }
         lastKnobSlot = slot
         if (learnActive) {
             noteLearnKnob(slot)

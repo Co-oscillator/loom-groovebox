@@ -270,7 +270,7 @@ fun ControlSurfaceDrawer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                "K1–K4 22–25 · SCL 26–29 · ALGO 30 · SELECT 31 · PRESETS 32",
+                                "KNOBS 22–29 · ALGO 30 · SEL 31 · PRE 32",
                                 color = Color(0xFF6F747C),
                                 fontSize = 7.sp
                             )

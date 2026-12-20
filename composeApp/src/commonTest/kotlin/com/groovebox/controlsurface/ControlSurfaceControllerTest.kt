@@ -120,8 +120,13 @@ class ControlSurfaceControllerTest {
         assertTrue(controller.handleCC(22, 100, tab = 4))
         assertEquals(ControlSurfaceIds.lfo(1, ControlSurfaceIds.LFO_RATE), applied.last())
 
-        assertTrue(controller.handleCC(25, 127, tab = 4))
+        assertTrue(controller.handleCC(25, 60, tab = 4))
         assertEquals(ControlSurfaceIds.lfoSync(1), applied.last())
+        assertEquals(-1, controller.lastKnobDirection)
+        assertTrue(controller.handleCC(25, 64, tab = 4))
+        assertEquals(1, controller.lastKnobDirection)
+        assertTrue(controller.handleCC(25, 64, tab = 4))
+        assertEquals(0, controller.lastKnobDirection)
     }
 
     @Test

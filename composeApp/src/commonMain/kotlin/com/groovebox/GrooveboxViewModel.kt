@@ -152,7 +152,16 @@ class GrooveboxViewModel(
             ControlSurfaceIds.LFO_DEPTH -> lfo.copy(depth = value)
             ControlSurfaceIds.LFO_SHAPE ->
                 lfo.copy(shape = (value * 4f).toInt().coerceIn(0, 4))
-            ControlSurfaceIds.LFO_SYNC -> lfo.copy(sync = value >= 0.5f)
+            ControlSurfaceIds.LFO_SYNC -> {
+                // Endless knob as an on/off switch: right = on, left = off, so one
+                // detent toggles it without hunting for the centre.
+                val direction = controlSurface.lastKnobDirection
+                lfo.copy(sync = when {
+                    direction > 0 -> true
+                    direction < 0 -> false
+                    else -> value >= 0.5f
+                })
+            }
             else -> return
         }
         state = state.copy(lfos = state.lfos.mapIndexed { i, old -> if (i == index) updated else old })

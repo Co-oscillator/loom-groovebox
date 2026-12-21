@@ -131,17 +131,17 @@ val syncVersionKt by tasks.registering {
     outputs.file(ktFile)
 
     doLast {
-        val props = Properties()
-        props.load(propsFile.inputStream())
-        val versionName = props["VERSION_NAME"] as String? ?: "1.0.0"
+        // Use the configuration-time version (the same one the Android manifest gets).
+        // The release auto-increment task may already have rewritten version.properties
+        // for the next build; re-reading it here would put the next version into this APK.
         ktFile.writeText(
             "package com.groovebox.utils\n\n" +
             "// AUTO-GENERATED — do not edit. Source of truth: version.properties\n" +
             "object Version {\n" +
-            "    const val APP_VERSION = \"" + versionName + "\"\n" +
+            "    const val APP_VERSION = \"" + appVersion + "\"\n" +
             "}\n"
         )
-        println("Version.kt synced to $versionName")
+        println("Version.kt synced to $appVersion")
     }
 }
 

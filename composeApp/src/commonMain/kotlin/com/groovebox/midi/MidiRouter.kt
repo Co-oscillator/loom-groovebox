@@ -11,6 +11,28 @@ import com.groovebox.utils.isPerVoiceModDest
 internal fun isLowVelocityUiGhostNote(note: Int, velocity: Int): Boolean =
     note in 24..83 && velocity in 1..16
 
+/** Byte length of the MIDI message starting at [offset] in a possibly batched buffer. */
+internal fun midiMessageLength(data: ByteArray, offset: Int): Int {
+    if (offset !in data.indices) return 0
+    val status = data[offset].toInt() and 0xFF
+    return when {
+        status == 0xF0 -> {
+            var len = 1
+            while (offset + len < data.size && (data[offset + len].toInt() and 0xFF) != 0xF7) len++
+            if (offset + len < data.size) len++
+            len
+        }
+        status >= 0xF8 -> 1
+        status == 0xF1 || status == 0xF3 -> 2
+        status == 0xF2 -> 3
+        else -> when (status and 0xF0) {
+            0x80, 0x90, 0xA0, 0xB0, 0xE0 -> 3
+            0xC0, 0xD0 -> 2
+            else -> 1
+        }
+    }
+}
+
 sealed class MidiCommand {
     data class BankChange(val bank: Int) : MidiCommand()
     data class TrackVolume(val trackIdx: Int, val volume: Float) : MidiCommand()

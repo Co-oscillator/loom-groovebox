@@ -8,6 +8,7 @@ import com.groovebox.midi.MidiRouter
 import com.groovebox.midi.MidiCommand
 import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
+import com.groovebox.midi.midiMessageLength
 import com.groovebox.controlsurface.ControlSurfaceController
 import com.groovebox.controlsurface.ControlSurfaceIds
 import com.groovebox.controlsurface.ControlSurfaceRawKeyAction
@@ -43,7 +44,7 @@ class GrooveboxViewModel(
         }
     }
     val midiRouter = MidiRouter(nativeLib) { command ->
-        scope.launch(Dispatchers.Main.immediate) {
+        scope.launch {
             handleMidiCommand(command)
         }
     }
@@ -773,6 +774,20 @@ class GrooveboxViewModel(
     }
 
     fun processMidiMessage(data: ByteArray, sourceDeviceId: String? = null) {
+        // USB-MIDI transfers can batch several messages (for example the raw key
+        // pressure and the mapped note of one key press). Split them first so one
+        // message never swallows or masks the next.
+        var offset = 0
+        while (offset < data.size) {
+            val len = midiMessageLength(data, offset).coerceAtMost(data.size - offset)
+            if (len <= 0) break
+            val message = if (offset == 0 && len == data.size) data else data.copyOfRange(offset, offset + len)
+            processSingleMidiMessage(message, sourceDeviceId)
+            offset += len
+        }
+    }
+
+    private fun processSingleMidiMessage(data: ByteArray, sourceDeviceId: String?) {
         // FM-1 control-surface CCs and raw key events are reserved; they drive
         // the surface rather than the normal per-track CC/MIDI-learn routing.
         // When the surface UI is hidden the range is released for other controllers.
@@ -781,7 +796,7 @@ class GrooveboxViewModel(
                 controlSurface.noteSurfaceSource(sourceDeviceId)
                 val tab = stateSnapshot.selectedTab
                 val payload = data.copyOf()
-                scope.launch(Dispatchers.Main.immediate) {
+                scope.launch {
                     controlSurface.handleMidi(payload, tab, sourceDeviceId)
                 }
                 return

@@ -292,7 +292,7 @@ fun sanitizeGrooveboxState(state: GrooveboxState): GrooveboxState {
         cpuLoad = (state.cpuLoad as Any?) as? Float ?: 0f,
         trackLevels = (state.trackLevels as Any?) as? List<Float> ?: List(8) { 0f },
         importedFmPresets = (state.importedFmPresets as Any?) as? List<Map<String, Any>> ?: emptyList(),
-        appVersion = (state.appVersion as Any?) as? String ?: Version.APP_VERSION
+        appVersion = Version.APP_VERSION
     )
 }
 

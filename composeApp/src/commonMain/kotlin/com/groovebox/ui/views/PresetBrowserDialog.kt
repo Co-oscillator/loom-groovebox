@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.groovebox.EngineType
 import com.groovebox.GrooveboxState
 import com.groovebox.NativeLib
 import com.groovebox.presets.FactoryPresets
@@ -50,6 +51,10 @@ fun PresetBrowserDialog(
     onDismiss: () -> Unit
 ) {
     val track = state.tracks.getOrNull(trackIndex) ?: return
+    if (track.engineType == EngineType.FM) {
+        FmPresetBrowserDialog(state, trackIndex, nativeLib, onStateChange, onDismiss)
+        return
+    }
     val engine = PresetEngine.forEngineTypeId(track.engineType.ordinal)
     if (engine == null) {
         AlertDialog(
@@ -306,6 +311,151 @@ fun PresetBrowserDialog(
                     TextButton(onClick = { showExport = false }) { Text("Cancel") }
                 }
             )
+        }
+    }
+}
+
+/**
+ * The FM synth's factory sounds live in the native FM engine (39 ROM patches,
+ * loaded by [NativeLib.loadFmPreset]); unlike the parameter-map factory banks
+ * they are not represented as [LoomPreset] files. Show them here so the
+ * generic Param-screen PRESETS button works for FM too.
+ */
+@Composable
+private fun FmPresetBrowserDialog(
+    state: GrooveboxState,
+    trackIndex: Int,
+    nativeLib: NativeLib,
+    onStateChange: (GrooveboxState) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val categories = remember { listOf("All") + fmPresets.map { it.category }.distinct() }
+    var category by remember { mutableStateOf("All") }
+    val filtered = remember(category) {
+        if (category == "All") fmPresets else fmPresets.filter { it.category == category }
+    }
+
+    fun load(preset: FmPreset) {
+        nativeLib.loadFmPreset(trackIndex, preset.id)
+        val allParams = nativeLib.getAllTrackParameters(trackIndex)
+        if (allParams.isNotEmpty()) {
+            val paramMap = allParams.mapIndexed { idx, value -> idx to value }.toMap()
+            onStateChange(state.copy(
+                tracks = state.tracks.mapIndexed { idx, t ->
+                    if (idx == trackIndex) t.copy(selectedFmPreset = preset.id, parameters = paramMap) else t
+                }
+            ))
+        } else {
+            onStateChange(state.copy(
+                tracks = state.tracks.mapIndexed { idx, t ->
+                    if (idx == trackIndex) t.copy(selectedFmPreset = preset.id) else t
+                }
+            ))
+        }
+        onDismiss()
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .width(420.dp)
+                .fillMaxHeight(0.85f)
+                .fillMaxWidth(0.95f)
+                .clip(RoundedCornerShape(16.dp)),
+            color = Color(0xFF161616),
+            tonalElevation = 12.dp
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "FM PRESETS",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "FM · ${fmPresets.size} patches",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(categories) { cat ->
+                        val selected = cat == category
+                        OutlinedButton(
+                            onClick = { category = cat },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(30.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) Color(0xFF00E5FF).copy(alpha = 0.2f) else Color.Transparent,
+                                contentColor = if (selected) Color(0xFF00E5FF) else Color.Gray
+                            ),
+                            border = BorderStroke(1.dp, if (selected) Color(0xFF00E5FF) else Color.DarkGray)
+                        ) {
+                            Text(cat, fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filtered, key = { it.id }) { preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.DarkGray.copy(alpha = 0.25f))
+                                .clickable { load(preset) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    preset.name,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    preset.category,
+                                    color = Color.Gray,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                            Text("LOAD", color = Color(0xFF00E5FF), fontSize = 9.sp)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Text("CLOSE", fontSize = 11.sp, maxLines = 1)
+                }
+            }
         }
     }
 }

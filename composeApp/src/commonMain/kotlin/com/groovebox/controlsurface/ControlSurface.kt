@@ -59,6 +59,40 @@ fun fm1KeyPlace(keyIndex: Int): Int {
     return n
 }
 
+/** What a raw FM-1 key edge does for the current tab / drum engine. */
+enum class ControlSurfaceRawKeyAction { NONE, TOGGLE_STEP, SELECT_DRUM_VOICE_BANK, PLAY_DRUM_VOICE }
+
+/**
+ * Raw-key mapping shared by the view model and tests.
+ *
+ * On the Seq screen (tab 2) the keys are always a sequencer: white keys toggle steps
+ * (or the selected drum sub-track's steps), and on drum tracks the first black keys
+ * select the sub-track. No voices are played there.
+ * Outside the Seq screen, melodic tracks use the normal mapped notes; drum tracks
+ * use white keys as drum pads and black keys as sub-track selectors.
+ */
+fun controlSurfaceRawKeyAction(tab: Int, drumVoices: Int, keyIndex: Int): ControlSurfaceRawKeyAction {
+    if (keyIndex !in 0 until ControlSurfaceIds.RAW_KEY_COUNT) return ControlSurfaceRawKeyAction.NONE
+    val black = fm1KeyIsBlack(keyIndex)
+    if (tab == 2) {
+        if (!black) return ControlSurfaceRawKeyAction.TOGGLE_STEP
+        if (drumVoices > 0) {
+            val place = fm1KeyPlace(keyIndex)
+            if (place in 0 until drumVoices) return ControlSurfaceRawKeyAction.SELECT_DRUM_VOICE_BANK
+        }
+        return ControlSurfaceRawKeyAction.NONE
+    }
+    if (drumVoices > 0) {
+        if (black) {
+            val place = fm1KeyPlace(keyIndex)
+            return if (place in 0 until drumVoices) ControlSurfaceRawKeyAction.SELECT_DRUM_VOICE_BANK
+            else ControlSurfaceRawKeyAction.NONE
+        }
+        return ControlSurfaceRawKeyAction.PLAY_DRUM_VOICE
+    }
+    return ControlSurfaceRawKeyAction.NONE
+}
+
 data class ControlSurfaceControl(
     val parameterId: Int,
     val label: String,

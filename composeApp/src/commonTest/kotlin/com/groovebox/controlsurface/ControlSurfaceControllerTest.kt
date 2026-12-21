@@ -149,6 +149,53 @@ class ControlSurfaceControllerTest {
     }
 
     @Test
+    fun rawKeysMapStepsAndDrumVoicesByScreen() {
+        // White/black key indices on the FM-1 keyboard (F3 = 0): white 0 is index 0, white 1 index 2, etc.
+        val white0 = 0
+        val white1 = 2
+        val black1 = 1
+
+        // Seq screen (tab 2): white keys toggle steps on every track, including drum tracks.
+        assertEquals(
+            ControlSurfaceRawKeyAction.TOGGLE_STEP,
+            controlSurfaceRawKeyAction(tab = 2, drumVoices = 0, keyIndex = white0)
+        )
+        assertEquals(
+            ControlSurfaceRawKeyAction.TOGGLE_STEP,
+            controlSurfaceRawKeyAction(tab = 2, drumVoices = 8, keyIndex = white1)
+        )
+        // On drum tracks in Seq, the first black keys still select sub-tracks, but never play voices.
+        assertEquals(
+            ControlSurfaceRawKeyAction.SELECT_DRUM_VOICE_BANK,
+            controlSurfaceRawKeyAction(tab = 2, drumVoices = 8, keyIndex = black1)
+        )
+        assertEquals(
+            ControlSurfaceRawKeyAction.NONE,
+            controlSurfaceRawKeyAction(tab = 2, drumVoices = 0, keyIndex = black1)
+        )
+        // Outside Seq, melodic tracks use mapped notes (raw edges do nothing).
+        assertEquals(
+            ControlSurfaceRawKeyAction.NONE,
+            controlSurfaceRawKeyAction(tab = 0, drumVoices = 0, keyIndex = white0)
+        )
+        // Outside Seq, drum tracks keep their voice-pad / sub-track selector mapping.
+        assertEquals(
+            ControlSurfaceRawKeyAction.PLAY_DRUM_VOICE,
+            controlSurfaceRawKeyAction(tab = 1, drumVoices = 8, keyIndex = white0)
+        )
+        assertEquals(
+            ControlSurfaceRawKeyAction.SELECT_DRUM_VOICE_BANK,
+            controlSurfaceRawKeyAction(tab = 1, drumVoices = 8, keyIndex = black1)
+        )
+        assertEquals(
+            ControlSurfaceRawKeyAction.NONE,
+            controlSurfaceRawKeyAction(tab = 1, drumVoices = 0, keyIndex = white0)
+        )
+        assertFalse(fm1KeyIsBlack(white0))
+        assertTrue(fm1KeyIsBlack(black1))
+    }
+
+    @Test
     fun learnSelectsAKnobThenBindsTheTappedParameter() {
         val controller = ControlSurfaceController()
         controller.publish(

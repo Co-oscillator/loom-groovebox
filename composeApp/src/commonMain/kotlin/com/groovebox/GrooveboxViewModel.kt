@@ -10,9 +10,12 @@ import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
 import com.groovebox.controlsurface.ControlSurfaceController
 import com.groovebox.controlsurface.ControlSurfaceIds
+import com.groovebox.controlsurface.ControlSurfaceRawKeyAction
 import com.groovebox.controlsurface.ControlSurfaceScreen
 import com.groovebox.controlsurface.ControlSurfaceSection
 import com.groovebox.controlsurface.ControlSurfaceScope
+import com.groovebox.controlsurface.controlSurfaceRawKeyAction
+import com.groovebox.controlsurface.controlSurfaceRawKeyAction
 import com.groovebox.controlsurface.fm1KeyIsBlack
 import com.groovebox.controlsurface.fm1KeyPlace
 import kotlin.math.roundToInt
@@ -297,29 +300,30 @@ class GrooveboxViewModel(
             EngineType.ANALOG_DRUM -> 6
             else -> 0
         }
-        if (voiceCount > 0) {
-            val place = fm1KeyPlace(keyIndex)
-            if (place < 0) return
-            if (fm1KeyIsBlack(keyIndex)) {
-                if (place in 0 until voiceCount) selectDrumVoiceBank(place)
-                return
+        when (controlSurfaceRawKeyAction(state.selectedTab, voiceCount, keyIndex)) {
+            ControlSurfaceRawKeyAction.SELECT_DRUM_VOICE_BANK -> {
+                selectDrumVoiceBank(fm1KeyPlace(keyIndex))
             }
-            // White keys play the drum voices 1..8, repeated across the 16 white keys.
-            val pad = place % 8
-            if (pad >= voiceCount) return
-            releaseSurfaceHeldKey(keyIndex)
-            val note = 60 + pad
-            surfaceHeldTrack[keyIndex] = trackIndex
-            surfaceHeldNote[keyIndex] = note
-            nativeLib.triggerNote(trackIndex, note, 100)
-            return
-        }
-        if (state.selectedTab == 2 && !fm1KeyIsBlack(keyIndex)) {
-            val place = fm1KeyPlace(keyIndex)
-            if (place !in 0..15) return
-            val bank = state.currentSequencerBank.coerceIn(0, 3)
-            val stepIndex = bank * 16 + place
-            if (stepIndex < track.patternLength) toggleStep(trackIndex, stepIndex)
+            ControlSurfaceRawKeyAction.PLAY_DRUM_VOICE -> {
+                val place = fm1KeyPlace(keyIndex)
+                if (place < 0) return
+                // White keys play the drum voices 1..8, repeated across the 16 white keys.
+                val pad = place % 8
+                if (pad >= voiceCount) return
+                releaseSurfaceHeldKey(keyIndex)
+                val note = 60 + pad
+                surfaceHeldTrack[keyIndex] = trackIndex
+                surfaceHeldNote[keyIndex] = note
+                nativeLib.triggerNote(trackIndex, note, 100)
+            }
+            ControlSurfaceRawKeyAction.TOGGLE_STEP -> {
+                val place = fm1KeyPlace(keyIndex)
+                if (place !in 0..15) return
+                val bank = state.currentSequencerBank.coerceIn(0, 3)
+                val stepIndex = bank * 16 + place
+                if (stepIndex < track.patternLength) toggleStep(trackIndex, stepIndex)
+            }
+            ControlSurfaceRawKeyAction.NONE -> Unit
         }
     }
 

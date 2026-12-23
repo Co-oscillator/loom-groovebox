@@ -9,6 +9,7 @@ import com.groovebox.midi.MidiCommand
 import com.groovebox.midi.MidiClockOut
 import com.groovebox.midi.MidiConfigStore
 import com.groovebox.midi.midiMessageLength
+import com.groovebox.controlsurface.ControlSurfaceControl
 import com.groovebox.controlsurface.ControlSurfaceController
 import com.groovebox.controlsurface.ControlSurfaceIds
 import com.groovebox.controlsurface.ControlSurfaceRawKeyAction
@@ -65,6 +66,12 @@ class GrooveboxViewModel(
                 ControlSurfaceIds.isSeqParameter(target.parameterId) -> {
                     applySeqControl(target.parameterId, value, target.label)
                 }
+                ControlSurfaceIds.isArpParameter(target.parameterId) -> {
+                    applyArpControl(target.parameterId, value, target.label)
+                }
+                ControlSurfaceIds.isScaleParameter(target.parameterId) -> {
+                    applyScaleControl(target.parameterId, value, target.label)
+                }
                 target.parameterId in 2000..2015 -> {
                     val macroIdx = target.parameterId - 2000
                     if (macroIdx in state.macros.indices) {
@@ -98,13 +105,20 @@ class GrooveboxViewModel(
             if (index == 7) {
                 if (down) {
                     if (arpPressedAt == 0L) arpPressedAt = System.currentTimeMillis()
+                    controlSurface.pinScreen(ControlSurfaceScreen.ARP, state.selectedTab)
                 } else if (arpPressedAt != 0L) {
                     val heldMs = System.currentTimeMillis() - arpPressedAt
                     arpPressedAt = 0L
                     if (heldMs >= 500) toggleArpFromSurface()
                     else controlSurface.requestArpPopup()
                 }
+            } else if (index == 11) {
+                if (down) {
+                    controlSurface.pinScreen(ControlSurfaceScreen.SCALE, state.selectedTab)
+                    if (state.selectedTab == 0) controlSurface.requestScalePopup()
+                }
             } else if (down) {
+                controlSurface.clearPinnedScreen()
                 when (index) {
                     0 -> setSelectedTab(3)   // FX
                     1 -> setSelectedTab(0)   // HOME
@@ -118,6 +132,36 @@ class GrooveboxViewModel(
                 }
             }
         }
+        controlSurface.publish(
+            ControlSurfaceScreen.ARP,
+            listOf(
+                ControlSurfaceSection(
+                    id = "ARP:MAIN",
+                    title = "ARP",
+                    screen = ControlSurfaceScreen.ARP,
+                    controls = listOf(
+                        ControlSurfaceControl(ControlSurfaceIds.ARP_MODE, "MODE"),
+                        ControlSurfaceControl(ControlSurfaceIds.ARP_HOLD, "HOLD"),
+                        ControlSurfaceControl(ControlSurfaceIds.ARP_RATE, "RATE"),
+                        ControlSurfaceControl(ControlSurfaceIds.ARP_OCTAVES, "OCT")
+                    )
+                )
+            )
+        )
+        controlSurface.publish(
+            ControlSurfaceScreen.SCALE,
+            listOf(
+                ControlSurfaceSection(
+                    id = "SCALE:MAIN",
+                    title = "SCALE",
+                    screen = ControlSurfaceScreen.SCALE,
+                    controls = listOf(
+                        ControlSurfaceControl(ControlSurfaceIds.SCALE_ROOT, "ROOT"),
+                        ControlSurfaceControl(ControlSurfaceIds.SCALE_TYPE, "SCALE")
+                    )
+                )
+            )
+        )
         controlSurface.onTrackStep = { delta ->
             if (delta != 0) {
                 val count = state.tracks.size
@@ -232,6 +276,102 @@ class GrooveboxViewModel(
                 )
                 nativeLib.setTrackProbability(trackIndex, value)
                 setFocusedValue("PROBABILITY: ${(value * 100).toInt()}%")
+            }
+            else -> setFocusedValue("$label: ${(value * 127f).toInt()}")
+        }
+    }
+
+    private fun pushArpConfig(trackIndex: Int, config: ArpConfig) {
+        state = state.copy(
+            tracks = state.tracks.mapIndexed { i, t ->
+                if (i == trackIndex) t.copy(arpConfig = config) else t
+            }
+        )
+        nativeLib.setArpConfig(
+            trackIndex,
+            config.mode.ordinal,
+            config.octaves,
+            config.inversion,
+            config.isLatched,
+            config.isMutated,
+            config.rhythms.map { it.toBooleanArray() }.toTypedArray(),
+            config.randomSequence.toIntArray(),
+            config.gateLengths.toFloatArray(),
+            config.probability,
+            config.weird
+        )
+    }
+
+    private fun applyArpControl(parameterId: Int, value: Float, label: String) {
+        val trackIndex = state.selectedTrackIndex
+        val track = state.tracks.getOrNull(trackIndex) ?: return
+        val config = track.arpConfig
+        val dir = controlSurface.lastKnobDirection
+        when (parameterId) {
+            ControlSurfaceIds.ARP_MODE -> {
+                if (dir == 0) return
+                val modes = ArpMode.values().filter { it != ArpMode.OFF } + ArpMode.OFF
+                val index = modes.indexOf(config.mode).coerceAtLeast(0)
+                val mode = modes[(index + dir).mod(modes.size)]
+                if (mode != config.mode) pushArpConfig(trackIndex, config.copy(mode = mode))
+                setFocusedValue("ARP MODE: ${if (mode == ArpMode.OFF) "OFF" else mode.name.replace('_', ' ')}")
+            }
+            ControlSurfaceIds.ARP_HOLD -> {
+                if (dir == 0) return
+                val latched = dir > 0
+                if (latched != config.isLatched) pushArpConfig(trackIndex, config.copy(isLatched = latched))
+                setFocusedValue("ARP HOLD: ${if (latched) "ON" else "OFF"}")
+            }
+            ControlSurfaceIds.ARP_RATE -> {
+                val rates = listOf(0.5f, 1.0f, 2.0f, 4.0f, 8.0f)
+                val labels = listOf("1/32", "1/16", "1/8", "1/4", "1/2")
+                val index = ((value * 0.99f) * rates.size).toInt().coerceIn(0, rates.lastIndex)
+                val rate = rates[index]
+                if (rate != config.arpRate) {
+                    val updated = config.copy(arpRate = rate)
+                    state = state.copy(
+                        tracks = state.tracks.mapIndexed { i, t ->
+                            if (i == trackIndex) t.copy(arpConfig = updated) else t
+                        }
+                    )
+                    nativeLib.setArpRate(trackIndex, rate, config.arpDivisionMode)
+                }
+                setFocusedValue("ARP RATE: ${labels[index]}")
+            }
+            ControlSurfaceIds.ARP_OCTAVES -> {
+                if (dir == 0) return
+                val octaves = (config.octaves + dir).coerceIn(-3, 3)
+                if (octaves != config.octaves) pushArpConfig(trackIndex, config.copy(octaves = octaves))
+                setFocusedValue("ARP OCT: ${if (octaves > 0) "+" else ""}$octaves")
+            }
+            else -> setFocusedValue("$label: ${(value * 127f).toInt()}")
+        }
+    }
+
+    private fun applyScaleControl(parameterId: Int, value: Float, label: String) {
+        val dir = controlSurface.lastKnobDirection
+        when (parameterId) {
+            ControlSurfaceIds.SCALE_ROOT -> {
+                if (dir == 0) return
+                val octaveBase = (state.rootNote / 12) * 12
+                val pitchClass = ((state.rootNote % 12) + dir).mod(12)
+                val rootNote = octaveBase + pitchClass
+                if (rootNote != state.rootNote) {
+                    state = state.copy(rootNote = rootNote)
+                    nativeLib.setScaleConfig(rootNote, state.scaleType.intervals.toIntArray())
+                }
+                setFocusedValue("ROOT: ${ScaleLogic.getMidiNoteName(rootNote)}")
+            }
+            ControlSurfaceIds.SCALE_TYPE -> {
+                if (dir == 0) return
+                val types = ScaleType.values()
+                val index = types.indexOf(state.scaleType).coerceAtLeast(0)
+                val scaleType = types[(index + dir).mod(types.size)]
+                if (scaleType != state.scaleType) {
+                    state = state.copy(scaleType = scaleType)
+                    nativeLib.setScaleConfig(state.rootNote, scaleType.intervals.toIntArray())
+                }
+                setFocusedValue("SCALE: ${scaleType.displayName}")
             }
             else -> setFocusedValue("$label: ${(value * 127f).toInt()}")
         }

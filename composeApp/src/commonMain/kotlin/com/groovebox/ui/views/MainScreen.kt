@@ -114,7 +114,8 @@ fun MainScreen(
                                 nativeLib = nativeLib,
                                 empledManager = empledManager,
                                 midiManager = midiManager,
-                                controlSurface = if (fm1SurfaceVisible) viewModel.controlSurface else null
+                                controlSurface = if (fm1SurfaceVisible) viewModel.controlSurface else null,
+                                scaleMenuRequest = viewModel.controlSurface.scalePopupRequest
                             )
                             1 -> ParametersScreen(
                                 viewModel = viewModel,

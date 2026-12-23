@@ -12,7 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 /** Which app screen the FM-1 surface is currently driving. */
-enum class ControlSurfaceScreen { PARAM, SEQ, FX, LFO }
+enum class ControlSurfaceScreen { PARAM, SEQ, FX, LFO, ARP, SCALE }
 
 /** How a mapped control is applied to Loom. */
 enum class ControlSurfaceScope { TRACK, GLOBAL }
@@ -32,6 +32,12 @@ object ControlSurfaceIds {
     const val SEQ_LENGTH_MIN = 4
     const val SEQ_LENGTH_MAX = 64
     const val SEQ_TRANSPOSE_LIMIT = 24
+    const val ARP_MODE = 2500
+    const val ARP_HOLD = 2501
+    const val ARP_RATE = 2502
+    const val ARP_OCTAVES = 2503
+    const val SCALE_ROOT = 2510
+    const val SCALE_TYPE = 2511
     const val RAW_KEY_NOTE_BASE = 96
     const val RAW_KEY_CHANNEL = 15
     const val RAW_KEY_COUNT = 27
@@ -44,6 +50,8 @@ object ControlSurfaceIds {
     fun lfoIndex(id: Int): Int = (id - LFO_BASE) / LFO_STRIDE
     fun lfoSlot(id: Int): Int = (id - LFO_BASE) % LFO_STRIDE
     fun isSeqParameter(id: Int): Boolean = id in SEQ_LENGTH..SEQ_PROBABILITY
+    fun isArpParameter(id: Int): Boolean = id in ARP_MODE..ARP_OCTAVES
+    fun isScaleParameter(id: Int): Boolean = id == SCALE_ROOT || id == SCALE_TYPE
 }
 
 /** Physical key layout of the FM-1: key 0..26 = F3..G5. */
@@ -190,6 +198,9 @@ class ControlSurfaceController {
 
     var lastScreen by mutableStateOf(ControlSurfaceScreen.PARAM)
         private set
+    private var pinnedScreen: ControlSurfaceScreen? = null
+    private var pinnedTab: Int = -1
+    private var pinnedReturn: ControlSurfaceScreen = ControlSurfaceScreen.PARAM
     var shift by mutableStateOf(false)
         private set
     var knobValues by mutableStateOf(List(8) { 64f })
@@ -203,9 +214,34 @@ class ControlSurfaceController {
         private set
     var arpPopupRequest by mutableStateOf(0)
         private set
+    var scalePopupRequest by mutableStateOf(0)
+        private set
 
     fun requestArpPopup() {
         arpPopupRequest++
+    }
+
+    fun requestScalePopup() {
+        scalePopupRequest++
+    }
+
+    /**
+     * Select a transient screen (ARP from the ARP button / Scale from an SCL tap) without
+     * letting ordinary knob CCs immediately overwrite it with the current app tab. A real
+     * tab change calls [noteTab] with a different [tab] and clears the pin.
+     */
+    fun pinScreen(screen: ControlSurfaceScreen, tab: Int) {
+        if (pinnedScreen == null) pinnedReturn = lastScreen
+        pinnedScreen = screen
+        pinnedTab = tab
+        lastScreen = screen
+    }
+
+    fun clearPinnedScreen() {
+        if (pinnedScreen != null) {
+            pinnedScreen = null
+            lastScreen = pinnedReturn
+        }
     }
 
     var learnActive by mutableStateOf(false)
@@ -259,6 +295,8 @@ class ControlSurfaceController {
     }
 
     fun noteTab(tab: Int) {
+        if (pinnedScreen != null && tab == pinnedTab) return
+        if (pinnedScreen != null) pinnedScreen = null
         when (tab) {
             1 -> lastScreen = ControlSurfaceScreen.PARAM
             2 -> lastScreen = ControlSurfaceScreen.SEQ
@@ -267,11 +305,12 @@ class ControlSurfaceController {
         }
     }
 
-    fun screenForTab(tab: Int): ControlSurfaceScreen = when (tab) {
-        1 -> ControlSurfaceScreen.PARAM
-        2 -> ControlSurfaceScreen.SEQ
-        3 -> ControlSurfaceScreen.FX
-        4 -> ControlSurfaceScreen.LFO
+    fun screenForTab(tab: Int): ControlSurfaceScreen = when {
+        pinnedScreen != null && tab == pinnedTab -> pinnedScreen!!
+        tab == 1 -> ControlSurfaceScreen.PARAM
+        tab == 2 -> ControlSurfaceScreen.SEQ
+        tab == 3 -> ControlSurfaceScreen.FX
+        tab == 4 -> ControlSurfaceScreen.LFO
         else -> lastScreen
     }
 
@@ -357,7 +396,7 @@ class ControlSurfaceController {
         val status = data[0].toInt() and 0xFF
         if ((status and 0xF0) == 0xB0) {
             val cc = data[1].toInt() and 0x7F
-            return cc in 22..32 || cc in 102..112
+            return cc in 22..32 || cc in 102..113
         }
         return isRawKeyEvent(data)
     }
@@ -415,7 +454,7 @@ class ControlSurfaceController {
                 if (delta != 0) onStepBankStep?.invoke(delta)
                 return true
             }
-            in 102..112 -> {
+            in 102..113 -> {
                 noteSurfaceSource(sourceDeviceId)
                 val index = cc - 102
                 val isDown = value > 0

@@ -2408,7 +2408,8 @@ fun PlayingScreen(
     nativeLib: NativeLib,
     empledManager: EmpledManager? = null,
     midiManager: MidiManager? = null,
-    controlSurface: com.groovebox.controlsurface.ControlSurfaceController? = null
+    controlSurface: com.groovebox.controlsurface.ControlSurfaceController? = null,
+    scaleMenuRequest: Int = 0
 ) {
     val latestState by rememberUpdatedState(state)
     val latestOnStateChange by rememberUpdatedState(onStateChange)
@@ -2420,6 +2421,13 @@ fun PlayingScreen(
     var showScaleMenu by remember { mutableStateOf(false) }
     var showArpMenu by remember { mutableStateOf(false) }
     var showDrumWizard by remember { mutableStateOf(false) }
+    var handledScaleRequest by remember { mutableStateOf(scaleMenuRequest) }
+    LaunchedEffect(scaleMenuRequest) {
+        if (scaleMenuRequest > handledScaleRequest) {
+            handledScaleRequest = scaleMenuRequest
+            showScaleMenu = true
+        }
+    }
     
     val scaleNotes = remember(state.rootNote, state.scaleType, state.gridMode) {
         ScaleLogic.generateScaleNotes(state.rootNote, state.scaleType, state.gridMode.padCount())

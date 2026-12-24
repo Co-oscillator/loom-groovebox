@@ -78,6 +78,33 @@ fun getNoteLabel(midiNote: Int): String {
     return names[midiNote % 12] + (midiNote / 12 - 1)
 }
 
+private fun scaleButtonLabel(type: ScaleType): String = when (type) {
+    ScaleType.CHROMATIC -> "CHROM"
+    ScaleType.MAJOR -> "MAJOR"
+    ScaleType.NATURAL_MINOR -> "NAT MIN"
+    ScaleType.HARMONIC_MINOR -> "HARM MIN"
+    ScaleType.MELODIC_MINOR -> "MEL MIN"
+    ScaleType.PENTATONIC_MAJOR -> "PENT MAJ"
+    ScaleType.PENTATONIC_MINOR -> "PENT MIN"
+    ScaleType.BLUES -> "BLUES"
+    ScaleType.DORIAN -> "DORIAN"
+    ScaleType.PHRYGIAN -> "PHRYG"
+    ScaleType.LYDIAN -> "LYDIAN"
+    ScaleType.MIXOLYDIAN -> "MIXO"
+    ScaleType.LOCRIAN -> "LOCRIAN"
+    ScaleType.WHOLE_TONE -> "WHOLE"
+    ScaleType.DIMINISHED_WH -> "DIM W-H"
+    ScaleType.DIMINISHED_HW -> "DIM H-W"
+    ScaleType.AUGMENTED -> "AUG"
+    ScaleType.ENIGMATIC -> "ENIGMA"
+    ScaleType.NEAPOLITAN_MAJOR -> "NEAP MAJ"
+    ScaleType.NEAPOLITAN_MINOR -> "NEAP MIN"
+    ScaleType.BEBOP_MAJOR -> "BEBOP MAJ"
+    ScaleType.BEBOP_MINOR -> "BEBOP MIN"
+    ScaleType.SPANISH_GYPSY -> "SPANISH"
+    ScaleType.FLAMENCO -> "FLAMENCO"
+}
+
 @Composable
 fun PlayingPad(
     padIndex: Int,
@@ -2417,7 +2444,6 @@ fun PlayingScreen(
     val isArpOn = track.arpConfig.mode != ArpMode.OFF
     val isLatched = track.arpConfig.isLatched
     val engineColor = getEngineColor(track.engineType)
-    var showTransposeMenu by remember { mutableStateOf(false) }
     var showScaleMenu by remember { mutableStateOf(false) }
     var showArpMenu by remember { mutableStateOf(false) }
     var showDrumWizard by remember { mutableStateOf(false) }
@@ -2469,16 +2495,20 @@ fun PlayingScreen(
                     Box(modifier = Modifier.weight(1f)) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // --- Consistent Top Row Controls ---
-                    val isTablet = platformInfo.screenWidthDp >= 600
-                    val controlHeight = if (isTablet) 45.dp else 38.dp
-                    val controlWidth = 52.dp
+                    // Keep the row compact enough to fit the play column without
+                    // needing a hidden horizontal scroll (including drum tracks).
+                    val compactToolbar = currentMaxWidth < 450.dp
+                    val controlHeight = if (compactToolbar) 34.dp else 42.dp
+                    val controlWidth = if (compactToolbar) 42.dp else 54.dp
+                    val rootScaleWidth = if (compactToolbar) 54.dp else 68.dp
+                    val toolbarSpacing = if (compactToolbar) 4.dp else 6.dp
                     
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), 
+                        horizontalArrangement = Arrangement.spacedBy(toolbarSpacing, Alignment.CenterHorizontally), 
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // PAD MOD LEARN
@@ -2506,36 +2536,44 @@ fun PlayingScreen(
                             Text("PAD", style = MaterialTheme.typography.labelSmall, fontSize = 8.sp, color = Color.Gray)
                         }
 
-                        // ROOT
+                        // ROOT + SCALE (single compact button and modal)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Button(
-                                onClick = { showTransposeMenu = true },
-                                modifier = Modifier.height(controlHeight).width(controlWidth),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text(getNoteLabel(state.rootNote).filter { !it.isDigit() }, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            }
-                            Text("ROOT", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                        }
-
-                        // SCALE
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val scaleEnabled = state.gridMode != GridMode.TONNETZ
                             Button(
                                 onClick = { showScaleMenu = true },
-                                enabled = state.gridMode != GridMode.TONNETZ,
-                                modifier = Modifier.height(controlHeight).width(controlWidth),
+                                enabled = scaleEnabled,
+                                modifier = Modifier.height(controlHeight).width(rootScaleWidth),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (state.gridMode == GridMode.TONNETZ) Color.DarkGray.copy(alpha=0.3f) else Color.DarkGray
+                                    containerColor = if (scaleEnabled) Color.DarkGray else Color.DarkGray.copy(alpha=0.3f)
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(0.dp)
                             ) {
-                                Text(state.scaleType.displayName.uppercase(), style = MaterialTheme.typography.labelSmall, maxLines = 1, 
-                                     color = if (state.gridMode == GridMode.TONNETZ) Color.Gray else Color.White)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        getNoteLabel(state.rootNote).filter { !it.isDigit() },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (compactToolbar) 13.sp else 15.sp,
+                                        lineHeight = if (compactToolbar) 13.sp else 15.sp,
+                                        color = if (scaleEnabled) Color.White else Color.Gray
+                                    )
+                                    Text(
+                                        scaleButtonLabel(state.scaleType),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = if (compactToolbar) 7.sp else 9.sp,
+                                        lineHeight = if (compactToolbar) 8.sp else 10.sp,
+                                        maxLines = 1,
+                                        color = if (scaleEnabled) Color.White else Color.Gray
+                                    )
+                                }
                             }
-                            Text("SCALE", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            Text(
+                                "ROOT/SCALE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = if (compactToolbar) 7.sp else 8.sp,
+                                color = Color.Gray
+                            )
                         }
 
                         // OCTAVE
@@ -2702,9 +2740,10 @@ fun PlayingScreen(
 }
 }
 
-    // Scale Selection Bottom Sheet
-    val sheetState = rememberModalBottomSheetState()
+    // Combined Root + Scale Selection Bottom Sheet
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     if (showScaleMenu) {
+        val noteNames = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
         ModalBottomSheet(
             onDismissRequest = { showScaleMenu = false },
             sheetState = sheetState,
@@ -2715,29 +2754,96 @@ fun PlayingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
-                    .padding(bottom = 32.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp)
             ) {
-                Text(
-                    "SELECT SCALE",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(bottom = 16.dp)
-                )
-                
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "ROOT & SCALE",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                    TextButton(
+                        onClick = { showScaleMenu = false },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("DONE", style = MaterialTheme.typography.labelMedium, color = Color.Cyan)
+                    }
+                }
+
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
                 ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "ROOT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.Gray,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val wideSheet = maxWidth >= 560.dp
+                                val rootSize = if (wideSheet) 38.dp else 42.dp
+                                val rootOctave = state.rootNote / 12
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    maxItemsInEachRow = if (wideSheet) 12 else 6
+                                ) {
+                                    noteNames.forEachIndexed { i, name ->
+                                        val isSelected = state.rootNote % 12 == i
+                                        Surface(
+                                            onClick = {
+                                                val newRoot = rootOctave * 12 + i
+                                                onStateChange(state.copy(rootNote = newRoot))
+                                                nativeLib.setScaleConfig(newRoot, state.scaleType.intervals.toIntArray())
+                                            },
+                                            color = if (isSelected) Color.Cyan else Color.DarkGray,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .padding(horizontal = 3.dp)
+                                                .size(rootSize)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSelected) Color.Black else Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "SCALE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.Gray,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
                     items(ScaleType.values()) { type ->
                         val isSelected = state.scaleType == type
                         Surface(
                             onClick = {
                                 onStateChange(state.copy(scaleType = type))
                                 nativeLib.setScaleConfig(state.rootNote, type.intervals.toIntArray())
-                                showScaleMenu = false
                             },
                             color = if (isSelected) Color.Cyan.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.05f),
                             shape = RoundedCornerShape(8.dp),
@@ -2745,7 +2851,7 @@ fun PlayingScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Box(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -2753,67 +2859,10 @@ fun PlayingScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isSelected) Color.Cyan else Color.White,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
                             }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Transpose Menu
-    if (showTransposeMenu) {
-        val sheetState = rememberModalBottomSheetState()
-        ModalBottomSheet(
-            onDismissRequest = { showTransposeMenu = false },
-            sheetState = sheetState,
-            containerColor = Color(0xFF111111),
-            scrimColor = Color.Black.copy(alpha = 0.5f),
-            dragHandle = { BottomSheetDefaults.DragHandle(color = Color.Gray) }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .padding(bottom = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("SELECT ROOT NOTE", style = MaterialTheme.typography.titleMedium, color = Color.Gray, modifier = Modifier.padding(bottom = 16.dp))
-                
-                val noteNames = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-                
-                // Helper for button rendering
-                val renderButton: @Composable (Int, String) -> Unit = { i, name ->
-                    val currentOctave = state.rootNote / 12
-                    Surface(
-                        onClick = {
-                            val newRoot = currentOctave * 12 + i
-                            onStateChange(state.copy(rootNote = newRoot))
-                            nativeLib.setScaleConfig(newRoot, state.scaleType.intervals.toIntArray())
-                            showTransposeMenu = false
-                        },
-                        color = if (state.rootNote % 12 == i) Color.Cyan else Color.DarkGray,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(50.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = if (state.rootNote % 12 == i) Color.Black else Color.White)
-                        }
-                    }
-                }
-
-                // Grid of notes
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    maxItemsInEachRow = 6
-                ) {
-                    noteNames.forEachIndexed { i, name -> 
-                        Box(modifier = Modifier.padding(horizontal = 4.dp)) {
-                            renderButton(i, name)
                         }
                     }
                 }
